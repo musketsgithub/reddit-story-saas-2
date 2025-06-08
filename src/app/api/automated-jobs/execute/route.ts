@@ -389,20 +389,30 @@ function calculateNextRunTime(frequency: any): string {
       return aHour * 60 + aMinute - (bHour * 60 + bMinute);
     });
 
-    // 2. Look through today's remaining scheduled times
+    // 2. Find the next scheduled time for today
+    const currentHour = nowInTargetTz.getHours();
+    const currentMinute = nowInTargetTz.getMinutes();
+    const currentTimeMinutes = currentHour * 60 + currentMinute;
+    
+    // Find the next time slot that hasn't passed yet
     for (const time of sortedTimes) {
       const [hour, minute] = time.split(':').map(Number);
+      const timeSlotMinutes = hour * 60 + minute;
+      
+      // Skip times that have already passed or are currently running
+      if (timeSlotMinutes <= currentTimeMinutes) {
+        continue;
+      }
+      
+      // Found next time slot today
       const todayCandidateStr = `${nowInTargetTz.getFullYear()}-${String(nowInTargetTz.getMonth() + 1).padStart(2, '0')}-${String(nowInTargetTz.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
       const todayUTC = fromZonedTime(todayCandidateStr, timeZone);
-
-      // 3. If you find one that hasn't happened yet -> that's your answer
-      if (todayUTC > now) {
-        console.log(`Found next run time for today: ${todayUTC.toISOString()}`);
-        return todayUTC.toISOString();
-      }
+      
+      console.log(`Found next run time for today: ${todayUTC.toISOString()}`);
+      return todayUTC.toISOString();
     }
 
-    // 4. If all of today's times have passed -> pick the first time tomorrow
+    // If all of today's times have passed -> pick the first time tomorrow
     const firstTimeTomorrow = sortedTimes[0];
     const [hour, minute] = firstTimeTomorrow.split(':').map(Number);
     const tomorrowInTargetTz = new Date(nowInTargetTz);
