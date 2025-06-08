@@ -1,0 +1,341 @@
+'use client'
+
+import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
+import { useAuth } from '@/components/auth/AuthProvider'
+import { 
+  Plus, 
+  Play, 
+  Pause, 
+  Trash2, 
+  Clock, 
+  CheckCircle, 
+  XCircle,
+  Calendar,
+  ArrowRight
+} from 'lucide-react'
+
+interface AutomatedJob {
+  id: string
+  name: string
+  subreddit: string
+  frequency: string
+  enabled: boolean
+  last_run_at: string | null
+  next_run_at: string
+  created_at: string
+  voice_settings: any
+  video_settings: any
+  title_card_settings: any
+  text_styling_settings: any
+  min_upvotes: number
+  min_comments: number
+  exclude_nsfw: boolean
+  story_length_min: number
+  story_length_max: number
+  job_executions: JobExecution[]
+}
+
+interface JobExecution {
+  id: string
+  status: string
+  started_at: string
+  completed_at: string | null
+  error_message: string | null
+  reddit_story_title: string | null
+}
+
+export default function AutomatedJobsPage() {
+  const { user, loading } = useAuth()
+  const router = useRouter()
+  const [jobs, setJobs] = useState<AutomatedJob[]>([])
+  const [loadingJobs, setLoadingJobs] = useState(true)
+
+  useEffect(() => {
+    if (!loading && !user) {
+      router.push('/login')
+    }
+  }, [user, loading, router])
+
+  useEffect(() => {
+    if (user) {
+      fetchJobs()
+    }
+  }, [user])
+
+  const fetchJobs = async () => {
+    if (!user?.id) return
+    
+    try {
+      const response = await fetch(`/api/automated-jobs?userId=${user.id}`)
+      if (response.ok) {
+        const data = await response.json()
+        setJobs(data.jobs || [])
+      } else {
+        console.error('Failed to fetch jobs:', response.status, response.statusText)
+        setJobs([])
+      }
+    } catch (error) {
+      console.error('Error fetching jobs:', error)
+      setJobs([])
+    } finally {
+      setLoadingJobs(false)
+    }
+  }
+
+  const toggleJobEnabled = async (jobId: string, enabled: boolean) => {
+    if (!user?.id) {
+      alert('User not authenticated')
+      return
+    }
+
+    try {
+      const response = await fetch(`/api/automated-jobs/${jobId}?userId=${user.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      })
+
+      if (response.ok) {
+        fetchJobs() // Refresh the list
+      } else {
+        const error = await response.json()
+        alert(`Error toggling job: ${error.error}`)
+      }
+    } catch (error) {
+      console.error('Error toggling job:', error)
+      alert('Failed to toggle job')
+    }
+  }
+
+  const deleteJob = async (jobId: string) => {
+    if (!confirm('Are you sure you want to delete this automated job?')) {
+      return
+    }
+
+    if (!user?.id) {
+      alert('User not authenticated')
+      return
+    }
+
+    try {
+      const response = await fetch(`/api/automated-jobs/${jobId}?userId=${user.id}`, {
+        method: 'DELETE'
+      })
+
+      if (response.ok) {
+        alert('Job deleted successfully!')
+        fetchJobs() // Refresh the list
+      } else {
+        const error = await response.json()
+        alert(`Error deleting job: ${error.error}`)
+      }
+    } catch (error) {
+      console.error('Error deleting job:', error)
+      alert('Failed to delete job')
+    }
+  }
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed': return 'text-green-600 bg-green-100'
+      case 'failed': return 'text-red-600 bg-red-100'
+      case 'running': return 'text-blue-600 bg-blue-100'
+      default: return 'text-gray-600 bg-gray-100'
+    }
+  }
+
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case 'completed': return <CheckCircle className="w-4 h-4" />
+      case 'failed': return <XCircle className="w-4 h-4" />
+      case 'running': return <Clock className="w-4 h-4 animate-spin" />
+      default: return <Clock className="w-4 h-4" />
+    }
+  }
+
+  const formatDate = (dateString: string) => {
+    const utcDate = new Date(dateString)
+    console.log('Original UTC date:', utcDate.toISOString())
+    
+    // Force conversion to Eastern Time
+    const easternTime = new Date(utcDate.toLocaleString('en-US', { timeZone: 'America/New_York' }))
+    console.log('Eastern time:', easternTime.toString())
+    
+    return utcDate.toLocaleString('en-US', { 
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: 'numeric', 
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    })
+  }
+
+  if (loading || loadingJobs) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-500"></div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
+        {/* Header */}
+        <div className="mb-8">
+          <div className="flex justify-between items-center">
+            <div>
+              <h1 className="text-3xl font-bold text-gray-900">
+                Automated Jobs
+              </h1>
+              <p className="text-gray-600 mt-2">
+                Set up automatic video generation from your favorite subreddits
+              </p>
+            </div>
+            <button
+              onClick={() => router.push('/dashboard/automated-jobs/create')}
+              className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
+            >
+              <Plus className="w-5 h-5" />
+              New Job
+            </button>
+          </div>
+        </div>
+
+        {/* Jobs List */}
+        {jobs.length === 0 ? (
+          <div className="text-center py-12">
+            <Calendar className="w-16 h-16 text-gray-400 mx-auto mb-4" />
+            <h3 className="text-lg font-medium text-gray-900 mb-2">
+              No Automated Jobs Yet
+            </h3>
+            <p className="text-gray-600 mb-6">
+              Create your first automated job to start generating videos automatically
+            </p>
+            <button
+              onClick={() => router.push('/dashboard/automated-jobs/create')}
+              className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg inline-flex items-center gap-2"
+            >
+              <Plus className="w-5 h-5" />
+              Create Your First Job
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {jobs.map((job) => (
+              <div key={job.id} className="bg-white rounded-lg shadow-sm border p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-4">
+                    <div>
+                      <h3 className="text-lg font-semibold text-gray-900">
+                        {job.name}
+                      </h3>
+                      <p className="text-gray-600">
+                        r/{job.subreddit} • {job.frequency}
+                      </p>
+                    </div>
+                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${
+                      job.enabled 
+                        ? 'bg-green-100 text-green-800' 
+                        : 'bg-gray-100 text-gray-800'
+                    }`}>
+                      {job.enabled ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+                  
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => toggleJobEnabled(job.id, !job.enabled)}
+                      className={`p-2 rounded-lg transition-colors ${
+                        job.enabled 
+                          ? 'text-orange-600 hover:bg-orange-50' 
+                          : 'text-green-600 hover:bg-green-50'
+                      }`}
+                      title={job.enabled ? 'Pause Job' : 'Resume Job'}
+                    >
+                      {job.enabled ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+                    </button>
+                    
+
+                    
+                    <button
+                      onClick={() => deleteJob(job.id)}
+                      className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                      title="Delete Job"
+                    >
+                      <Trash2 className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Job Details */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4 text-sm">
+                  <div>
+                    <p className="text-gray-500">Last Run</p>
+                    <p className="font-medium">
+                      {job.last_run_at ? formatDate(job.last_run_at) : 'Never'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Next Run</p>
+                    <p className="font-medium">
+                      {formatDate(job.next_run_at)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Total Executions</p>
+                    <p className="font-medium">
+                      {job.job_executions.length}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Recent Executions */}
+                {job.job_executions.length > 0 && (
+                  <div>
+                    <h4 className="text-sm font-medium text-gray-900 mb-2">
+                      Recent Executions
+                    </h4>
+                    <div className="space-y-2">
+                      {job.job_executions.slice(0, 3).map((execution) => (
+                        <div key={execution.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                          <div className="flex items-center gap-3">
+                            <span className={`px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${getStatusColor(execution.status)}`}>
+                              {getStatusIcon(execution.status)}
+                              {execution.status}
+                            </span>
+                            <span className="text-sm text-gray-600">
+                              {execution.reddit_story_title || 'No story title'}
+                            </span>
+                          </div>
+                          <span className="text-xs text-gray-500">
+                            {formatDate(execution.started_at)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    
+                    {job.job_executions.length > 3 && (
+                      <button
+                        onClick={() => router.push(`/dashboard/automated-jobs/${job.id}`)}
+                        className="mt-2 text-sm text-blue-600 hover:text-blue-700 flex items-center gap-1"
+                      >
+                        View all executions
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+
+      </div>
+    </div>
+  )
+} 

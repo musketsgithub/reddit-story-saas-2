@@ -17,7 +17,6 @@ interface VideoGenerationData {
   voice: {
     voice_id: string;
     name: string;
-    speed: number;
   };
   backgroundMusic: {
     id: string;
@@ -35,6 +34,14 @@ interface VideoGenerationData {
   titleCard: any;
   userId: string;
   createdAt: string;
+  googleDriveTokens?: {
+    access_token: string;
+    refresh_token: string;
+  };
+  uploadSettings?: {
+    isAutomated: boolean;
+    jobName?: string;
+  };
 }
 
 export default function GeneratePage() {
@@ -130,38 +137,60 @@ export default function GeneratePage() {
 
     try {
       console.log('Starting video generation with data:', data)
+      console.log('Title card image data present:', !!data.titleCard?.imageData)
+
+      // Create a new FormData instance to send both JSON and binary data
+      const formData = new FormData();
+      
+      // Convert the video generation data to a blob and append it
+      const dataBlob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      formData.append('data', dataBlob);
+
+      // If we have a title card image, append it
+      if (data.titleCard?.imageData) {
+        // Convert base64 to blob
+        const response = await fetch(data.titleCard.imageData);
+        const blob = await response.blob();
+        formData.append('titleCardImage', blob, 'title-card.png');
+        
+        // Remove the image data from the JSON to avoid duplicate sending
+        delete data.titleCard.imageData;
+      }
 
       const response = await fetch('/api/video/generate', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(data)
+        body: formData
       })
 
+      const result = await response.json()
+
       if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
+        if (response.status === 409) {
+          // Active generation exists
+          setErrorMessage(result.details || 'You already have a video being generated. Please wait for it to complete before starting a new one.')
+          setGenerationStatus('error')
+          setIsGenerating(false)
+          localStorage.removeItem('videoGenerationData')
+          return
+        }
+        throw new Error(result.error || 'Failed to start video generation')
       }
 
-      const result = await response.json()
       console.log('Video generation started:', result)
 
       if (result.jobId) {
         setJobId(result.jobId)
         console.log(`🎉 Video job created successfully: ${result.jobId}`)
         
-        // Simulate generation progress (in real app, you'd poll for status)
-        await simulateGenerationProgress(result.jobId)
+        // Start polling for job status
+        await pollJobStatus(result.jobId)
       } else {
-        setGenerationStatus('success')
-        setIsGenerating(false)
-        // Clean up localStorage only after completion
-        localStorage.removeItem('videoGenerationData')
+        throw new Error('No job ID returned from server')
       }
 
-    } catch (error) {
-      console.error('Error generating video:', error)
-      setErrorMessage('Failed to start video generation. Please try again.')
+    } catch (error: any) {
+      console.error('Error during video generation:', error)
+      setErrorMessage(error.message || 'Failed to generate video')
       setGenerationStatus('error')
       setIsGenerating(false)
       // Clean up localStorage on error too
@@ -169,19 +198,56 @@ export default function GeneratePage() {
     }
   }
 
-  const simulateGenerationProgress = async (jobId: string) => {
-    // Simulate a 2-3 minute generation process
-    const totalTime = Math.random() * 60 + 120 // 2-3 minutes
-    setEstimatedTime(Math.floor(totalTime))
+  const pollJobStatus = async (jobId: string) => {
+    const pollInterval = 3000 // Poll every 3 seconds
+    let timeoutId: NodeJS.Timeout | undefined = undefined
 
-    // In a real app, you would poll your API for job status
-    // For demo purposes, we'll just wait and then mark as complete
-    setTimeout(() => {
-      setGenerationStatus('success')
+    try {
+      while (true) {
+        const response = await fetch(`/api/video/status/${jobId}`)
+        const result = await response.json()
+
+        if (!response.ok) {
+          throw new Error(result.details || `Failed to get job status: ${response.status}`)
+        }
+
+        // Update progress and status
+        if (result.progress !== undefined) {
+          setElapsedTime(Math.floor(result.progress))
+        }
+
+        // Check job status
+        switch (result.status) {
+          case 'completed':
+            setGenerationStatus('success')
+            setIsGenerating(false)
+            localStorage.removeItem('videoGenerationData')
+            return
+          case 'failed':
+            throw new Error(result.error || 'Video generation failed')
+          case 'queued':
+          case 'processing':
+          case 'rendering':
+            // Continue polling
+            await new Promise(resolve => {
+              timeoutId = setTimeout(resolve, pollInterval)
+            })
+            break
+          default:
+            throw new Error(`Unknown job status: ${result.status}`)
+        }
+      }
+    } catch (error) {
+      console.error('Error polling job status:', error)
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to get video generation status')
+      setGenerationStatus('error')
       setIsGenerating(false)
-      // Clean up localStorage only after generation is complete
       localStorage.removeItem('videoGenerationData')
-    }, totalTime * 1000)
+    } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId)
+      }
+    }
   }
 
   const handleBack = () => {
@@ -414,15 +480,11 @@ export default function GeneratePage() {
           {generationStatus === 'error' && (
             <div>
               <h2 className="text-3xl font-bold text-gray-900 mb-4">
-                Generation Failed
+                Video Generation Error
               </h2>
-              <p className="text-lg text-gray-600 mb-4">
-                We encountered an error while generating your video.
+              <p className="text-lg text-red-600 mb-8">
+                {errorMessage}
               </p>
-              {errorMessage && (
-                <p className="text-red-600 mb-8">{errorMessage}</p>
-              )}
-
               <div className="flex flex-col sm:flex-row gap-4 justify-center">
                 <button
                   onClick={handleTryAgain}
@@ -431,10 +493,10 @@ export default function GeneratePage() {
                   Try Again
                 </button>
                 <button
-                  onClick={() => router.push('/create')}
+                  onClick={handleGoToVideos}
                   className="bg-gray-600 hover:bg-gray-700 text-white font-medium py-3 px-8 rounded-lg transition-colors"
                 >
-                  Start Over
+                  View My Videos
                 </button>
               </div>
             </div>

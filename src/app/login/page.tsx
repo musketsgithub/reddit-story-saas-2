@@ -37,6 +37,11 @@ export default function LoginPage() {
           <p className="mt-2 text-sm text-gray-600">
             Turn Reddit stories into engaging videos
           </p>
+          <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+            <p className="text-xs text-amber-700">
+              ⚠️ This application is restricted to authorized users only
+            </p>
+          </div>
         </div>
 
         <div className="mt-8 space-y-6">

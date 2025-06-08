@@ -32,7 +32,6 @@ export interface VideoRecord {
   story_subreddit: string
   voice_id: string
   voice_name: string
-  voice_speed: number
   background_music_id: string
   background_music_name: string
   background_music_url: string
@@ -66,7 +65,6 @@ export interface VideoGenerationData {
   voice: {
     voice_id: string
     name: string
-    speed: number
   }
   backgroundMusic: {
     id: string
@@ -84,12 +82,21 @@ export interface VideoGenerationData {
   titleCard: any
   userId: string
   createdAt: string
+  googleDriveTokens?: {
+    access_token: string
+    refresh_token: string
+  }
+  uploadSettings?: {
+    isAutomated: boolean
+    jobName?: string  // For automated jobs to create job-specific folders
+  }
 }
 
 // Video database operations
 export const videoOperations = {
   // Create a new video generation job
   async createVideo(supabase: ReturnType<typeof createClient>, data: VideoGenerationData, jobId: string) {
+    // Try creating with all fields first
     const { data: video, error } = await supabase
       .from('videos')
       .insert({
@@ -102,7 +109,6 @@ export const videoOperations = {
         story_subreddit: data.story.subreddit,
         voice_id: data.voice.voice_id,
         voice_name: data.voice.name,
-        voice_speed: data.voice.speed,
         background_music_id: data.backgroundMusic.id,
         background_music_name: data.backgroundMusic.name,
         background_music_url: data.backgroundMusic.url,
@@ -118,6 +124,39 @@ export const videoOperations = {
       })
       .select()
       .single()
+
+    // If that fails due to missing columns, try without text_styling and title_card
+    if (error && (error.message?.includes('text_styling') || error.message?.includes('title_card'))) {
+      console.log('Falling back to basic video creation without text_styling/title_card columns')
+      const { data: fallbackVideo, error: fallbackError } = await supabase
+        .from('videos')
+        .insert({
+          job_id: jobId,
+          user_id: data.userId,
+          story_id: data.story.id,
+          story_title: data.story.title,
+          story_content: data.story.content,
+          story_author: data.story.author,
+          story_subreddit: data.story.subreddit,
+          voice_id: data.voice.voice_id,
+          voice_name: data.voice.name,
+          background_music_id: data.backgroundMusic.id,
+          background_music_name: data.backgroundMusic.name,
+          background_music_url: data.backgroundMusic.url,
+          background_music_volume: data.backgroundMusic.volume,
+          video_background: data.video.background,
+          video_format: data.video.format,
+          video_quality: data.video.quality,
+          video_duration: data.video.duration,
+          google_drive_tokens: data.googleDriveTokens,
+          status: 'queued',
+          progress: 0
+        })
+        .select()
+        .single()
+      
+      return { data: fallbackVideo, error: fallbackError }
+    }
 
     return { data: video, error }
   },
@@ -156,6 +195,11 @@ export const videoOperations = {
       error_message?: string
       file_size_bytes?: number
       completed_at?: string
+      updated_at?: string
+      google_drive_file_id?: string
+      google_drive_sharing_url?: string
+      google_drive_folder_id?: string
+      google_drive_file_name?: string
     }
   ) {
     const { data: video, error } = await supabase
@@ -178,13 +222,22 @@ export const videoOperations = {
     return { error }
   },
 
-  // Clear all videos for a user
-  async clearUserVideos(supabase: ReturnType<typeof createClient>, userId: string) {
-    const { error } = await supabase
-      .from('videos')
-      .delete()
-      .eq('user_id', userId)
 
-    return { error }
+
+  // Check if user has any active video generations
+  async hasActiveGenerations(supabase: ReturnType<typeof createClient>, userId: string) {
+    const { data: videos, error } = await supabase
+      .from('videos')
+      .select('id')
+      .eq('user_id', userId)
+      .in('status', ['queued', 'processing', 'rendering'])
+      .limit(1)
+
+    if (error) {
+      console.error('Error checking active generations:', error)
+      return { hasActive: false, error }
+    }
+
+    return { hasActive: videos && videos.length > 0, error: null }
   }
 }

@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { Clock, CheckCircle, AlertCircle } from 'lucide-react';
+import { Clock, CheckCircle, AlertCircle, Trash2 } from 'lucide-react';
 
 interface VideoJob {
   jobId: string;
@@ -14,6 +14,9 @@ interface VideoJob {
   videoUrl?: string;
   thumbnailUrl?: string;
   errorMessage?: string;
+  googleDriveFileId?: string;
+  googleDriveSharingUrl?: string;
+  googleDriveFileName?: string;
   metadata?: {
     duration: number;
     format: string;
@@ -61,6 +64,27 @@ export default function VideosPage() {
       }
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleDeleteVideo = async (jobId: string) => {
+    const confirmDelete = confirm('Are you sure you want to delete this video? This will also make the Reddit post available for reuse.');
+    if (confirmDelete && user?.id) {
+      try {
+        const response = await fetch(`/api/videos?userId=${user.id}&jobId=${jobId}`, {
+          method: 'DELETE'
+        });
+
+        if (response.ok) {
+          // Remove the video from local state
+          setVideoJobs(prevJobs => prevJobs.filter(job => job.jobId !== jobId));
+        } else {
+          alert('Failed to delete video. Please try again.');
+        }
+      } catch (error) {
+        console.error('Error deleting video:', error);
+        alert('Failed to delete video. Please try again.');
+      }
     }
   };
 
@@ -190,6 +214,7 @@ export default function VideosPage() {
                       </div>
                       <p className="text-sm text-gray-600 mb-1">Job ID: {job.jobId}</p>
                       <p className="text-sm text-gray-600 mb-1">Status: {getStatusText(job.status)}</p>
+                      <p className="text-sm text-blue-600 mb-1">📁 Stored on Google Drive</p>
                       {job.metadata && (
                         <p className="text-sm text-gray-600 mb-1">
                           {job.metadata.quality} • {job.metadata.duration}s • {job.metadata.fileSize || 'N/A'}
@@ -206,8 +231,9 @@ export default function VideosPage() {
                           <button 
                             onClick={() => window.open(job.videoUrl, '_blank')}
                             className="bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                            title="Open in Google Drive"
                           >
-                            Download
+                            📁 Open in Drive
                           </button>
                           <button className="bg-gray-600 hover:bg-gray-700 text-white font-medium py-2 px-4 rounded-lg transition-colors">
                             Share
@@ -219,6 +245,13 @@ export default function VideosPage() {
                           Retry
                         </button>
                       )}
+                      <button
+                        onClick={() => handleDeleteVideo(job.jobId)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Delete Video"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
                     </div>
                   </div>
                 </div>

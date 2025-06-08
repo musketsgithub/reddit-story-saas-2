@@ -1,6 +1,8 @@
 // src/app/api/video/generate/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { createServerClient, videoOperations, VideoGenerationData } from '@/lib/supabase';
+import { markPostAsUsed } from '@/lib/usedPosts';
+import { uploadVideoWithFolderStructure } from '@/lib/googleDrive';
 
 // Simulate video generation job statuses
 const JOB_STATUSES = ['queued', 'processing', 'rendering', 'completed', 'failed'] as const;
@@ -17,7 +19,6 @@ interface VideoGenerationRequest {
   voice: {
     voice_id: string;
     name: string;
-    speed: number;
   };
   backgroundMusic: {
     id: string;
@@ -87,10 +88,36 @@ function estimateCompletionTime(duration: number): string {
 
 export async function POST(request: NextRequest) {
   try {
-    const body: VideoGenerationData = await request.json();
+    // Get the form data
+    const formData = await request.formData();
+    
+    // Get the JSON data
+    const dataBlob = formData.get('data') as Blob;
+    if (!dataBlob) {
+      return NextResponse.json(
+        { error: 'Missing data', details: 'No video generation data provided' },
+        { status: 400 }
+      );
+    }
+    
+    const body: VideoGenerationData = JSON.parse(await dataBlob.text());
 
+    // Debug: Log the received data structure
+    console.log('Received video generation data:', JSON.stringify(body, null, 2));
+    console.log('Story data:', body.story);
+    console.log('Voice data:', body.voice);
+    console.log('Video data:', body.video);
+    console.log('Google Drive tokens provided:', !!body.googleDriveTokens);
+
+    // Get the title card image if it exists
+    const titleCardImage = formData.get('titleCardImage') as Blob;
+    
     // Validate required fields
     if (!body.story?.id || !body.voice?.voice_id || !body.video?.background) {
+      console.log('Validation failed:');
+      console.log('- story.id:', body.story?.id);
+      console.log('- voice.voice_id:', body.voice?.voice_id);
+      console.log('- video.background:', body.video?.background);
       return NextResponse.json(
         { error: 'Missing required fields', details: 'story.id, voice.voice_id, and video.background are required' },
         { status: 400 }
@@ -104,117 +131,110 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Generate unique job ID
-    const jobId = generateJobId();
-    
     // Create Supabase server client (bypasses RLS)
     const supabase = createServerClient();
 
-    // Create video record in database
-    const { data: video, error } = await videoOperations.createVideo(supabase, body, jobId);
-
-    if (error) {
-      console.error('Error creating video record:', error);
+    // Check if user has any active video generations
+    const { hasActive, error: checkError } = await videoOperations.hasActiveGenerations(supabase, body.userId);
+    
+    if (checkError) {
+      console.error('Error checking active generations:', checkError);
       return NextResponse.json(
-        { error: 'Database error', details: error.message },
+        { error: 'Database error', details: 'Failed to check active generations' },
         { status: 500 }
       );
     }
 
-    // Log the received data for debugging
-    console.log('🎬 Video Generation Request Received:');
-    console.log('Job ID:', jobId);
-    console.log('User ID:', body.userId);
-    console.log('Story:', body.story.title);
-    console.log('Voice:', body.voice.name);
-    console.log('Audio:', body.backgroundMusic.name);
-    console.log('Video Background:', body.video.background);
+    if (hasActive) {
+      return NextResponse.json(
+        { error: 'Active generation exists', details: 'You already have a video being generated. Please wait for it to complete before starting a new one.' },
+        { status: 409 }
+      );
+    }
 
-    // Start async video processing (in real implementation, this would be queued)
-    simulateVideoProcessing(jobId);
+    // Generate a unique job ID
+    const jobId = crypto.randomUUID();
 
-    // Return job details
-    return NextResponse.json({
-      success: true,
-      jobId: jobId,
-      status: 'queued',
-      message: 'Video generation job created successfully',
-      estimatedCompletionTime: estimateCompletionTime(body.video.duration || 60),
-      statusUrl: `/api/video/status/${jobId}`,
-      data: {
-        story: body.story,
-        settings: {
-          voice: body.voice.name,
-          audio: body.backgroundMusic.name,
-          background: body.video.background,
-          format: body.video.format,
-          quality: body.video.quality
+    // Create the video generation job
+    const { data: video, error } = await videoOperations.createVideo(supabase, body, jobId);
+
+    if (error) {
+      console.error('Error creating video:', error);
+      return NextResponse.json(
+        { error: 'Database error', details: 'Failed to create video generation job' },
+        { status: 500 }
+      );
+    }
+
+    // Mark the Reddit post as used for manual video generation
+    try {
+      await markPostAsUsed(
+        {
+          id: body.story.id,
+          title: body.story.title,
+          author: body.story.author,
+          subreddit: body.story.subreddit
+        },
+        body.userId,
+        jobId,
+        'manual'
+      );
+      console.log(`Marked Reddit post ${body.story.id} as used for manual video generation`);
+    } catch (trackingError) {
+      console.error('Error tracking used post (non-critical):', trackingError);
+      // Don't fail the video generation if tracking fails
+    }
+
+    // If we have a title card image, store it in Supabase storage
+    if (titleCardImage) {
+      console.log('Uploading title card image to Supabase storage...');
+      try {
+        // Convert Blob to ArrayBuffer for Supabase storage
+        const imageArrayBuffer = await titleCardImage.arrayBuffer();
+        const { error: uploadError } = await supabase
+          .storage
+          .from('title-cards')
+          .upload(`${jobId}/title-card.png`, imageArrayBuffer, {
+            contentType: 'image/png'
+          });
+
+        if (uploadError) {
+          console.error('Error uploading title card:', uploadError);
+          // Don't fail the whole request if title card upload fails
+          // Just log it and continue
+        } else {
+          console.log('Successfully uploaded title card image');
         }
+      } catch (imageError) {
+        console.error('Error processing title card image:', imageError);
       }
-    }, { status: 201 });
+    } else {
+      console.log('No title card image provided');
+    }
 
-  } catch (error) {
-    console.error('Error processing video generation request:', error);
+    // Note: Video processing will be handled by separate backend service
+    // that polls the database for queued jobs
+    console.log(`Video generation job ${jobId} created and queued for processing by backend service`);
+
+    // Return job details immediately
+    return NextResponse.json({
+      jobId: video.job_id,
+      status: video.status,
+      message: 'Video generation job created successfully'
+    });
+
+  } catch (error: any) {
+    console.error('Error in video generation endpoint:', error);
     return NextResponse.json(
-      {
-        error: 'Internal server error',
-        message: 'Failed to process video generation request',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      },
+      { error: 'Server error', details: error.message || 'An unexpected error occurred' },
       { status: 500 }
     );
   }
 }
 
-// Simulate video processing with status updates using Supabase
-async function simulateVideoProcessing(jobId: string) {
-  const supabase = createServerClient();
-  
-  try {
-    // Simulate processing stages
-    const stages = [
-      { status: 'processing', progress: 10, delay: 2000 },
-      { status: 'processing', progress: 30, delay: 5000 },
-      { status: 'rendering', progress: 60, delay: 8000 },
-      { status: 'rendering', progress: 85, delay: 10000 },
-      { status: 'completed', progress: 100, delay: 3000 }
-    ] as const;
-
-    for (const stage of stages) {
-      await new Promise(resolve => setTimeout(resolve, stage.delay));
-      
-      const updates: any = {
-        status: stage.status,
-        progress: stage.progress
-      };
-
-      // Add completion data for final stage
-      if (stage.status === 'completed') {
-        updates.video_url = `https://example.com/videos/${jobId}.mp4`;
-        updates.thumbnail_url = `https://example.com/thumbnails/${jobId}.jpg`;
-        updates.file_size_bytes = Math.floor(Math.random() * 50000000) + 10000000; // 10-60MB
-        updates.completed_at = new Date().toISOString();
-      }
-
-      const { error } = await videoOperations.updateVideoStatus(supabase, jobId, updates);
-      
-      if (error) {
-        console.error(`Error updating video ${jobId} to ${stage.status}:`, error);
-        // Try to mark as failed
-        await videoOperations.updateVideoStatus(supabase, jobId, {
-          status: 'failed',
-          error_message: error.message
-        });
-        break;
-      }
-
-      console.log(`📹 Video ${jobId} updated: ${stage.status} (${stage.progress}%)`);
-    }
-  } catch (error) {
-    console.error(`Error in video processing simulation for ${jobId}:`, error);
-    await videoOperations.updateVideoStatus(supabase, jobId, {
-      status: 'failed',
-      error_message: error instanceof Error ? error.message : 'Unknown processing error'
-    });
-  }
-}
+// Background video processing function - DISABLED
+// Video processing is now handled by separate backend service
+// async function processVideoInBackground(body: VideoGenerationData, jobId: string, titleCardImage?: Blob) {
+//   // This function has been disabled because video processing
+//   // is handled by a separate backend service that polls the database
+// }

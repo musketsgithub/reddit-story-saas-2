@@ -3,10 +3,13 @@
 import React, { useState, useEffect } from 'react';
 import { Search, TrendingUp, Clock, MessageCircle, ThumbsUp, Star, Filter, RefreshCw, ExternalLink, Calendar } from 'lucide-react';
 import { RedditPost, StoryFilters, SubredditInfo, StorySelectorProps } from '@/types/reddit';
+import { filterUnusedPostsForUser, type RedditPostInfo } from '@/lib/usedPosts';
+import { useAuth } from '@/components/auth/AuthProvider';
 
 const API_BASE_URL = 'https://reddit-saas-backend.onrender.com';
 
-export function StorySelector({ defaultSubreddit, onStorySelect }: StorySelectorProps) {
+export function StorySelector({ defaultSubreddit, onStorySelect }: any) {
+  const { user } = useAuth();
   const [stories, setStories] = useState<RedditPost[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedStory, setSelectedStory] = useState<RedditPost | null>(null);
@@ -66,7 +69,35 @@ export function StorySelector({ defaultSubreddit, onStorySelect }: StorySelector
       if (!response.ok) throw new Error('Failed to fetch stories');
 
       const data = await response.json();
-      setStories(data);
+      
+      // Convert stories to RedditPostInfo format for filtering
+      const formattedStories: RedditPostInfo[] = data.map((story: RedditPost) => ({
+        id: story.id,
+        title: story.title,
+        permalink: story.permalink,
+        author: story.author,
+        score: story.score,
+        virality_score: story.virality_score,
+        subreddit: filters.subreddit
+      }));
+
+      // Filter out already used posts for this user
+      if (!user?.id) {
+        console.log('No user found, skipping used posts filtering');
+        setStories(data);
+        return;
+      }
+
+      const unusedStories = await filterUnusedPostsForUser(formattedStories, user.id);
+      console.log(`Story selector: Found ${data.length} stories, ${unusedStories.length} are unused for user ${user.id}`);
+
+      // Get the unused story IDs
+      const unusedStoryIds = new Set(unusedStories.map(s => s.id));
+      
+      // Filter the original data to only include unused stories
+      const filteredData = data.filter((story: RedditPost) => unusedStoryIds.has(story.id));
+      
+      setStories(filteredData);
     } catch (error) {
       console.error('Error fetching stories:', error);
       setStories([]);

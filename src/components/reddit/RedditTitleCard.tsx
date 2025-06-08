@@ -1,4 +1,4 @@
-import React, { useState, Dispatch, SetStateAction } from 'react';
+import React, { useState, Dispatch, SetStateAction, useRef, useEffect } from 'react';
 import { ArrowUp, MessageCircle, Share, Eye, Palette, Type } from 'lucide-react';
 
 interface RedditTitleCardProps {
@@ -10,15 +10,16 @@ interface RedditTitleCardProps {
   setUpvotes: Dispatch<SetStateAction<string>>;
   comments: string;
   setComments: Dispatch<SetStateAction<string>>;
-  selectedAwards: number[];
-  setSelectedAwards: Dispatch<SetStateAction<number[]>>;
   cardWidth: number;
   setCardWidth: Dispatch<SetStateAction<number>>;
   showProfilePic: boolean;
   setShowProfilePic: Dispatch<SetStateAction<boolean>>;
   profileColor: string;
   setProfileColor: Dispatch<SetStateAction<string>>;
-  onSave: (titleCardData: any) => void; // Define a more specific type for titleCardData later
+  showTrophies: boolean;
+  setShowTrophies: Dispatch<SetStateAction<boolean>>;
+  onSave: (titleCardData: any) => void;
+  onImageCapture?: (imageData: string) => void;
 }
 
 export default function RedditTitleCardCustomizer({
@@ -30,67 +31,196 @@ export default function RedditTitleCardCustomizer({
   setUpvotes,
   comments,
   setComments,
-  selectedAwards,
-  setSelectedAwards,
   cardWidth,
   setCardWidth,
   showProfilePic,
   setShowProfilePic,
   profileColor,
   setProfileColor,
+  showTrophies,
+  setShowTrophies,
   onSave,
+  onImageCapture
 }: RedditTitleCardProps) {
-  // Title Card Settings
-  // Remove local state as it's now passed via props
-  // const [username, setUsername] = useState('Account Name');
-  // const [postTitle, setPostTitle] = useState('Create your custom Reddit story');
-  // const [upvotes, setUpvotes] = useState('249');
-  // const [comments, setComments] = useState('57');
-  const [awards, setAwards] = useState(['🟢', '🎯', '👑', '🔧', '🎖️', '⚠️', '🏆', '🎭', '👶', '🍕']);
-  // const [selectedAwards, setSelectedAwards] = useState([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]); // Show all by default
+  const cardRef = useRef<HTMLDivElement>(null);
 
-  // Styling Options
-  // Remove local state as it's now passed via props
-  // const [cardWidth, setCardWidth] = useState(400);
-  // const [showProfilePic, setShowProfilePic] = useState(true);
-  // const [profileColor, setProfileColor] = useState('#FF4500'); // Reddit orange
+  // Function to convert an image to base64
+  const imageToBase64 = async (imgElement: HTMLImageElement): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = imgElement.naturalWidth;
+      canvas.height = imgElement.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        reject(new Error('Failed to get canvas context'));
+        return;
+      }
+      ctx.drawImage(imgElement, 0, 0);
+      resolve(canvas.toDataURL('image/png'));
+    });
+  };
 
-  const availableAwards = ['🟢', '🎯', '👑', '🔧', '🎖️', '⚠️', '🏆', '🎭', '👶', '🍕', '⭐', '💎', '🥇', '🥈', '🥉', '❤️', '🔥', '💀', '🎪', '🎨'];
+  // Function to process HTML and convert all images to base64
+  const processHTML = async (element: HTMLElement): Promise<string> => {
+    // Clone the element to avoid modifying the original
+    const clone = element.cloneNode(true) as HTMLElement;
+    
+    // Convert all images to base64
+    const images = clone.getElementsByTagName('img');
+    for (let i = 0; i < images.length; i++) {
+      const img = images[i];
+      try {
+        // Only convert if it's not already a data URL
+        if (!img.src.startsWith('data:')) {
+          const base64 = await imageToBase64(img);
+          img.src = base64;
+        }
+      } catch (error) {
+        console.error('Failed to convert image:', error);
+      }
+    }
+    
+    return clone.outerHTML;
+  };
 
-  const toggleAward = (index: number) => {
-    if (selectedAwards.includes(index)) {
-      setSelectedAwards(selectedAwards.filter(i => i !== index));
-    } else {
-      setSelectedAwards([...selectedAwards, index].sort());
+  // Function to capture the current state as an image
+  const captureImage = async () => {
+    if (!cardRef.current || !onImageCapture) {
+      console.error('Missing required refs or callbacks');
+      return null;
+    }
+
+    try {
+      console.log('Attempting to capture title card as image...');
+      
+      // Get the HTML content of the card with processed images
+      const cardElement = cardRef.current;
+      const processedHtml = await processHTML(cardElement);
+      
+      // Get all styles applied to the document
+      const styles = Array.from(document.styleSheets)
+        .map(sheet => {
+          try {
+            return Array.from(sheet.cssRules)
+              .map(rule => rule.cssText)
+              .join('\n');
+          } catch (e) {
+            // Skip external stylesheets
+            return '';
+          }
+        })
+        .join('\n');
+
+      // Create a complete HTML document with all necessary styles
+      const fullHtml = `
+        <!DOCTYPE html>
+        <html>
+          <head>
+            <meta charset="utf-8">
+            <style>
+              ${styles}
+              /* Additional styles to ensure proper rendering */
+              body {
+                margin: 0;
+                padding: 0;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                min-height: 100vh;
+                background: white;
+              }
+            </style>
+          </head>
+          <body>
+            ${processedHtml}
+          </body>
+        </html>
+      `;
+
+      const { width, height } = cardElement.getBoundingClientRect();
+      console.log('Card dimensions:', { width, height });
+      console.log('HTML length:', fullHtml.length);
+
+      // Send to server for rendering
+      const response = await fetch('/api/render-html', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          html: fullHtml,
+          width: Math.ceil(width),
+          height: Math.ceil(height),
+          wait_time: 500 // Increased wait time to ensure styles are loaded
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        console.error('Server response:', {
+          status: response.status,
+          statusText: response.statusText,
+          error: errorData
+        });
+        throw new Error(`Failed to render image: ${response.statusText}`);
+      }
+
+      // Convert the response to base64
+      const blob = await response.blob();
+      console.log('Received blob:', { 
+        size: blob.size, 
+        type: blob.type 
+      });
+
+      const reader = new FileReader();
+      const imageData = await new Promise<string>((resolve, reject) => {
+        reader.onloadend = () => resolve(reader.result as string);
+        reader.onerror = () => reject(new Error('Failed to read image data'));
+        reader.readAsDataURL(blob);
+      });
+
+      console.log('Successfully captured title card image');
+      onImageCapture(imageData);
+      return imageData;
+    } catch (error) {
+      console.error('Error capturing title card image:', error);
+      return null;
     }
   };
 
-  const handleSave = () => {
+  // Make captureImage available externally
+  useEffect(() => {
+    if (cardRef.current) {
+      (cardRef.current as any).captureImage = captureImage;
+    }
+  }, [username, postTitle, upvotes, comments, cardWidth, showProfilePic, profileColor]);
+
+  const handleSave = async () => {
     const titleCardData = {
       username,
       postTitle,
       upvotes,
       comments,
-      selectedAwards,
       cardWidth,
       showProfilePic,
       profileColor,
+      showTrophies,
     };
+
     onSave(titleCardData);
+    await captureImage();
   };
 
-  // Add a Save button or call handleSave on relevant changes/unmount
-
   return (
-    <div className="max-w-6xl mx-auto p-6 space-y-8">
+    <div className="max-w-7xl mx-auto p-6 space-y-8">
       <div className="text-center mb-8">
         <h2 className="text-3xl font-bold text-gray-900 mb-2">Reddit Card Designer</h2>
         <p className="text-gray-600">Create cards that look exactly like Postfully</p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8">
         {/* Controls Panel */}
-        <div className="space-y-6">
+        <div className="space-y-6 xl:max-w-md">
           <div className="bg-white rounded-lg shadow-md p-6">
             <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
               <Type className="w-5 h-5" />
@@ -120,27 +250,26 @@ export default function RedditTitleCardCustomizer({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Upvotes</label>
-                  <input
-                    type="text"
-                    value={upvotes}
-                    onChange={(e) => setUpvotes(e.target.value)}
-                    className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    placeholder="249"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Comments</label>
-                  <input
-                    type="text"
-                    value={comments}
-                    onChange={(e) => setComments(e.target.value)}
-                    className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    placeholder="57"
-                  />
-                </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Upvotes</label>
+                <input
+                  type="text"
+                  value={upvotes}
+                  onChange={(e) => setUpvotes(e.target.value)}
+                  className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  placeholder="249"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">Comments</label>
+                <input
+                  type="text"
+                  value={comments}
+                  onChange={(e) => setComments(e.target.value)}
+                  className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                  placeholder="57"
+                />
               </div>
 
               <div>
@@ -162,7 +291,7 @@ export default function RedditTitleCardCustomizer({
                 </div>
               </div>
 
-              <div>
+              <div className="space-y-4">
                 <label className="flex items-center">
                   <input
                     type="checkbox"
@@ -172,36 +301,16 @@ export default function RedditTitleCardCustomizer({
                   />
                   <span className="text-sm font-medium text-gray-700">Show Profile Picture</span>
                 </label>
-              </div>
-            </div>
-          </div>
 
-          <div className="bg-white rounded-lg shadow-md p-6">
-            <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-              <Palette className="w-5 h-5" />
-              Awards Selection
-            </h3>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Select Awards (Click to toggle)
+                <label className="flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={showTrophies}
+                    onChange={(e) => setShowTrophies(e.target.checked)}
+                    className="mr-2"
+                  />
+                  <span className="text-sm font-medium text-gray-700">Show Trophies</span>
                 </label>
-                <div className="grid grid-cols-10 gap-2">
-                  {availableAwards.map((award, index) => (
-                    <button
-                      key={index}
-                      onClick={() => toggleAward(index)}
-                      className={`w-8 h-8 text-lg rounded border-2 transition-all ${
-                        selectedAwards.includes(index)
-                          ? 'border-blue-500 bg-blue-50 scale-110'
-                          : 'border-gray-200 hover:border-gray-300'
-                      }`}
-                    >
-                      {award}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               <div>
@@ -210,8 +319,8 @@ export default function RedditTitleCardCustomizer({
                 </label>
                 <input
                   type="range"
-                  min="300"
-                  max="600"
+                  min="600"
+                  max="900"
                   value={cardWidth}
                   onChange={(e) => setCardWidth(parseInt(e.target.value))}
                   className="w-full"
@@ -226,137 +335,87 @@ export default function RedditTitleCardCustomizer({
           <div className="bg-white rounded-lg shadow-md p-6">
             <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
               <Eye className="w-5 h-5" />
-              Live Preview
+              Preview
             </h3>
 
-            <div className="flex justify-center">
-              {/* Exact Postfully Style Card */}
-              <div
-                className="bg-white rounded-3xl shadow-lg border border-gray-100 p-6"
-                style={{ width: `${cardWidth}px` }}
-              >
-                {/* Header with profile and awards */}
-                <div className="flex items-center gap-3 mb-4">
-                  {showProfilePic && (
-                    <div
-                      className="w-12 h-12 rounded-full flex items-center justify-center text-white text-xl font-bold"
-                      style={{ backgroundColor: profileColor }}
-                    >
-                      😎
+            <div className="flex items-center justify-center bg-gray-50 rounded-lg p-12">
+              <div className="relative">
+                {/* Exact Postfully Style Card */}
+                <div
+                  ref={cardRef}
+                  data-title-card
+                  className="bg-white rounded-3xl shadow-lg p-8 flex flex-col justify-between"
+                  style={{
+                    width: `${cardWidth}px`,
+                    height: '300px',
+                    backgroundColor: '#FFFFFF'
+                  }}
+                >
+                  {/* Header with profile and trophies */}
+                  <div className="flex items-center gap-4 mb-4">
+                    {showProfilePic && (
+                      <div
+                        className="w-16 h-16 rounded-full flex items-center justify-center overflow-hidden flex-shrink-0"
+                        style={{ backgroundColor: profileColor }}
+                      >
+                        <img 
+                          src="/reddit_avatar.png" 
+                          alt="Profile Avatar"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xl font-semibold text-[#111827] truncate">{username}</div>
+                      {showTrophies && (
+                        <div className="flex items-center gap-2 mt-1">
+                          <img 
+                            src="/reddit_trophies.png" 
+                            alt="Reddit Trophies" 
+                            className="h-6 object-contain"
+                          />
+                        </div>
+                      )}
                     </div>
-                  )}
-                  <div className="flex-1">
-                    <div className="font-semibold text-gray-900">{username}</div>
-                    <div className="flex items-center gap-1 mt-1">
-                      {selectedAwards.map((awardIndex) => (
-                        <span key={awardIndex} className="text-sm">
-                          {availableAwards[awardIndex]}
-                        </span>
-                      ))}
+                  </div>
+
+                  {/* Title - Takes up most of the middle space */}
+                  <div className="flex-1 flex items-center">
+                    <h2 className="text-3xl font-bold text-[#111827] leading-tight line-clamp-4">
+                      {postTitle}
+                    </h2>
+                  </div>
+
+                  {/* Stats - Fixed at bottom with proper spacing */}
+                  <div className="flex items-center gap-8 text-gray-600 mt-4 pt-4 border-t border-gray-100">
+                    <div className="flex items-center gap-2">
+                      <ArrowUp className="w-6 h-6" />
+                      <span className="text-lg font-medium">{upvotes}</span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <MessageCircle className="w-6 h-6" />
+                      <span className="text-lg font-medium">{comments}</span>
+                    </div>
+
+                    <div className="flex items-center gap-2 ml-auto">
+                      <Share className="w-6 h-6" />
+                      <span className="text-lg font-medium">Share</span>
                     </div>
                   </div>
                 </div>
-
-                {/* Title */}
-                <div className="mb-6">
-                  <h2 className="text-xl font-bold text-gray-900 leading-tight">
-                    {postTitle}
-                  </h2>
-                </div>
-
-                {/* Stats */}
-                <div className="flex items-center gap-6 text-gray-600">
-                  <div className="flex items-center gap-2">
-                    <ArrowUp className="w-5 h-5" />
-                    <span className="font-medium">{upvotes}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <MessageCircle className="w-5 h-5" />
-                    <span className="font-medium">{comments}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2 ml-auto">
-                    <Share className="w-5 h-5" />
-                    <span className="font-medium">Share</span>
-                  </div>
-                </div>
               </div>
             </div>
+          </div>
 
-            {/* Export Options */}
-            <div className="mt-6 space-y-3">
-              <button className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-4 rounded-lg transition-colors">
-                Save Title Card Design
-              </button>
-              <div className="grid grid-cols-2 gap-3">
-                <button className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-2 px-4 rounded-lg transition-colors">
-                  Export PNG
-                </button>
-                <button className="bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-2 px-4 rounded-lg transition-colors">
-                  Export SVG
-                </button>
-              </div>
-            </div>
-
-            {/* Quick Presets */}
-            <div className="mt-6">
-              <h4 className="font-medium text-gray-700 mb-3">Quick Presets</h4>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => {
-                    setUsername('postfully.app');
-                    setPostTitle('Create your custom Reddit story');
-                    setUpvotes('249');
-                    setComments('57');
-                    setSelectedAwards([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-                    setProfileColor('#FF4500');
-                  }}
-                  className="p-3 bg-orange-100 hover:bg-orange-200 text-orange-700 rounded-lg text-sm transition-colors font-medium"
-                >
-                  Original Design
-                </button>
-                <button
-                  onClick={() => {
-                    setUsername('reddit_user');
-                    setPostTitle('TIFU by accidentally becoming famous overnight');
-                    setUpvotes('12.4k');
-                    setComments('892');
-                    setSelectedAwards([0, 6, 10, 11]);
-                    setProfileColor('#1a82f7');
-                  }}
-                  className="p-3 bg-blue-100 hover:bg-blue-200 text-blue-700 rounded-lg text-sm transition-colors font-medium"
-                >
-                  Viral Post
-                </button>
-                <button
-                  onClick={() => {
-                    setUsername('throwaway_123');
-                    setPostTitle('Something terrifying happened to me last night and I need help');
-                    setUpvotes('3.2k');
-                    setComments('156');
-                    setSelectedAwards([2, 14, 18]);
-                    setProfileColor('#7c3aed');
-                  }}
-                  className="p-3 bg-purple-100 hover:bg-purple-200 text-purple-700 rounded-lg text-sm transition-colors font-medium"
-                >
-                  Horror Story
-                </button>
-                <button
-                  onClick={() => {
-                    setUsername('wholesome_redditor');
-                    setPostTitle('Update: I finally asked my crush out and...it worked!');
-                    setUpvotes('5.7k');
-                    setComments('342');
-                    setSelectedAwards([13, 15, 6, 11]);
-                    setProfileColor('#10b981');
-                  }}
-                  className="p-3 bg-green-100 hover:bg-green-200 text-green-700 rounded-lg text-sm transition-colors font-medium"
-                >
-                  Wholesome
-                </button>
-              </div>
-            </div>
+          {/* Export Options */}
+          <div className="mt-6 space-y-3">
+            <button
+              onClick={handleSave}
+              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-4 rounded-lg transition-colors"
+            >
+              Save Title Card Design
+            </button>
           </div>
         </div>
       </div>

@@ -23,7 +23,17 @@ export async function GET() {
     }
 
     const data = await response.json()
-    return NextResponse.json(data)
+    
+    // Add provider field to each voice
+    const voicesWithProvider = data.voices?.map((voice: any) => ({
+      ...voice,
+      provider: 'elevenlabs'
+    })) || []
+
+    return NextResponse.json({
+      ...data,
+      voices: voicesWithProvider
+    })
   } catch (error) {
     console.error('Error fetching voices:', error)
     return NextResponse.json(

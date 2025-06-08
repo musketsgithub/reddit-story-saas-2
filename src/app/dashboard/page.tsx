@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/components/auth/AuthProvider'
-import { Clock, CheckCircle, AlertCircle } from 'lucide-react'
+import RouteGuard from '@/components/auth/RouteGuard'
+import { Clock, CheckCircle, AlertCircle, Trash2 } from 'lucide-react'
 
 interface VideoJob {
   jobId: string;
@@ -67,25 +68,23 @@ export default function DashboardPage() {
     }
   }
 
-  const handleClearAllVideos = async () => {
-    const confirmClear = confirm('Are you sure you want to clear all video jobs? This cannot be undone.')
-    if (confirmClear && user?.id) {
+  const handleDeleteVideo = async (jobId: string) => {
+    const confirmDelete = confirm('Are you sure you want to delete this video? This will also make the Reddit post available for reuse.')
+    if (confirmDelete && user?.id) {
       try {
-        const response = await fetch(`/api/videos?userId=${user.id}`, {
+        const response = await fetch(`/api/videos?userId=${user.id}&jobId=${jobId}`, {
           method: 'DELETE'
         })
 
         if (response.ok) {
-          setVideoJobs([])
-          // Also clear localStorage as fallback
-          localStorage.removeItem('videoJobs')
-          localStorage.removeItem('videoGenerationData')
+          // Remove the video from local state
+          setVideoJobs(prevJobs => prevJobs.filter(job => job.jobId !== jobId))
         } else {
-          alert('Failed to clear videos. Please try again.')
+          alert('Failed to delete video. Please try again.')
         }
       } catch (error) {
-        console.error('Error clearing videos:', error)
-        alert('Failed to clear videos. Please try again.')
+        console.error('Error deleting video:', error)
+        alert('Failed to delete video. Please try again.')
       }
     }
   }
@@ -142,33 +141,37 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
-            <h1 className="text-xl font-semibold text-gray-900">
-              Reddit Video Creator
-            </h1>
+    <RouteGuard>
+      <div className="min-h-screen bg-gray-50">
+        <nav className="bg-white shadow-sm border-b">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex justify-between items-center h-16">
+              <h1 className="text-xl font-semibold text-gray-900">
+                Reddit Video Creator
+              </h1>
 
-            <div className="flex items-center space-x-4">
-              <img
-                className="h-8 w-8 rounded-full"
-                src={user.user_metadata?.avatar_url || '/default-avatar.png'}
-                alt="Profile"
-              />
-              <span className="text-sm text-gray-700">
-                {user.user_metadata?.full_name || user.email}
-              </span>
-              <button
-                onClick={signOut}
-                className="text-sm text-gray-500 hover:text-gray-700 font-medium"
-              >
-                Sign Out
-              </button>
+              <div className="flex items-center space-x-4">
+                <img
+                  className="h-8 w-8 rounded-full"
+                  src={user.user_metadata?.avatar_url || '/default-avatar.png'}
+                  alt="Profile"
+                />
+                <span className="text-sm text-gray-700">
+                  {user.user_metadata?.full_name || user.email}
+                </span>
+                <button
+                  onClick={() => {
+                    console.log('Sign out button clicked')
+                    signOut()
+                  }}
+                  className="text-sm text-gray-500 hover:text-gray-700 font-medium"
+                >
+                  Sign Out
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      </nav>
+        </nav>
 
       <main className="max-w-6xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
         {/* Welcome Section */}
@@ -188,14 +191,12 @@ export default function DashboardPage() {
               Create New Video
             </button>
             
-            {videoJobs.length > 0 && (
-              <button
-                onClick={handleClearAllVideos}
-                className="bg-red-600 hover:bg-red-700 text-white font-medium py-3 px-6 rounded-lg transition-colors"
-              >
-                Clear All Videos
-              </button>
-            )}
+            <button
+              onClick={() => router.push('/dashboard/automated-jobs')}
+              className="bg-green-600 hover:bg-green-700 text-white font-medium py-3 px-6 rounded-lg transition-colors"
+            >
+              Automated Jobs
+            </button>
           </div>
         </div>
 
@@ -228,6 +229,15 @@ export default function DashboardPage() {
                             <p className="text-sm text-gray-500">Progress: {job.progress}%</p>
                           )}
                           <p className="text-sm text-gray-500">Started: {new Date(job.createdAt).toLocaleString()}</p>
+                        </div>
+                        <div className="flex items-center">
+                          <button
+                            onClick={() => handleDeleteVideo(job.jobId)}
+                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Delete Video"
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -283,6 +293,13 @@ export default function DashboardPage() {
                               Retry
                             </button>
                           )}
+                          <button
+                            onClick={() => handleDeleteVideo(job.jobId)}
+                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            title="Delete Video"
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -304,6 +321,7 @@ export default function DashboardPage() {
           </>
         )}
       </main>
-    </div>
+      </div>
+    </RouteGuard>
   )
 }
