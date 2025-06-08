@@ -360,15 +360,24 @@ async function generateVideoForStory(story: any, job: any) {
 
 async function updateJobNextRunTime(supabase: any, job: any) {
   try {
-    const nextRunAt = calculateNextRunTime(job.frequency)
+    console.log(`Updating next run time for job ${job.id} (${job.name})`);
+    console.log(`Current frequency settings:`, JSON.stringify(job.frequency));
+    
+    const nextRunAt = calculateNextRunTime(job.frequency);
+    console.log(`Calculated next run time: ${nextRunAt}`);
+    
+    const currentTime = new Date().toISOString();
+    console.log(`Setting last_run_at to: ${currentTime}`);
     
     await supabase
       .from('automated_jobs')
       .update({
-        last_run_at: new Date().toISOString(),
+        last_run_at: currentTime,
         next_run_at: nextRunAt
       })
-      .eq('id', job.id)
+      .eq('id', job.id);
+      
+    console.log(`Job ${job.id} updated with next_run_at: ${nextRunAt}`);
   } catch (error) {
     console.error('Error in updateJobNextRunTime:', error)
   }
@@ -394,17 +403,28 @@ function calculateNextRunTime(frequency: any): string {
     const currentMinute = nowInTargetTz.getMinutes();
     const currentTimeMinutes = currentHour * 60 + currentMinute;
     
+    console.log(`Current time in ${timeZone}: ${currentHour}:${currentMinute} (${currentTimeMinutes} minutes)`);
+    console.log(`Available time slots: ${JSON.stringify(sortedTimes)}`);
+    
     // Find the next time slot that hasn't passed yet
     for (const time of sortedTimes) {
       const [hour, minute] = time.split(':').map(Number);
       const timeSlotMinutes = hour * 60 + minute;
       
+      console.log(`Checking time slot ${hour}:${minute} (${timeSlotMinutes} minutes)`);
+      
       // Skip times that have already passed or are currently running
-      if (timeSlotMinutes <= currentTimeMinutes) {
+      // Add a small buffer (30 seconds) to avoid skipping the next time if it's very close
+      const isRunningOrPassed = timeSlotMinutes < currentTimeMinutes || 
+                               (timeSlotMinutes === currentTimeMinutes && nowInTargetTz.getSeconds() > 30);
+      
+      if (isRunningOrPassed) {
+        console.log(`  Skipping ${hour}:${minute} - already passed or currently running`);
         continue;
       }
       
       // Found next time slot today
+      console.log(`  Found next time slot today: ${hour}:${minute}`);
       const todayCandidateStr = `${nowInTargetTz.getFullYear()}-${String(nowInTargetTz.getMonth() + 1).padStart(2, '0')}-${String(nowInTargetTz.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
       const todayUTC = fromZonedTime(todayCandidateStr, timeZone);
       
