@@ -15,11 +15,26 @@ import {
   ArrowRight
 } from 'lucide-react'
 
+interface FrequencyDaily {
+  type: 'daily'
+  dailyTimes: string[]
+  timezone?: string
+}
+
+interface FrequencyWeekly {
+  type: 'weekly'
+  weeklyDays: string[]
+  weeklyTime: string
+  timezone?: string
+}
+
+type Frequency = FrequencyDaily | FrequencyWeekly | string
+
 interface AutomatedJob {
   id: string
   name: string
   subreddit: string
-  frequency: string
+  frequency: Frequency
   enabled: boolean
   last_run_at: string | null
   next_run_at: string
@@ -156,11 +171,6 @@ export default function AutomatedJobsPage() {
 
   const formatDate = (dateString: string) => {
     const utcDate = new Date(dateString)
-    console.log('Original UTC date:', utcDate.toISOString())
-    
-    // Force conversion to Eastern Time
-    const easternTime = new Date(utcDate.toLocaleString('en-US', { timeZone: 'America/New_York' }))
-    console.log('Eastern time:', easternTime.toString())
     
     return utcDate.toLocaleString('en-US', { 
       timeZone: 'America/New_York',
@@ -171,6 +181,43 @@ export default function AutomatedJobsPage() {
       minute: '2-digit',
       hour12: true
     })
+  }
+  
+  const formatFrequency = (frequency: Frequency): string => {
+    if (typeof frequency === 'string') {
+      return frequency // Legacy format
+    }
+    
+    if (frequency.type === 'daily') {
+      const times = frequency.dailyTimes
+        .map(time => {
+          const [hour, minute] = time.split(':').map(Number)
+          return new Date(0, 0, 0, hour, minute).toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true
+          })
+        })
+        .join(', ')
+      return `Daily at ${times}`
+    }
+    
+    if (frequency.type === 'weekly') {
+      const days = frequency.weeklyDays
+        .map(day => day.charAt(0).toUpperCase() + day.slice(1))
+        .join(', ')
+      
+      const [hour, minute] = frequency.weeklyTime.split(':').map(Number)
+      const time = new Date(0, 0, 0, hour, minute).toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true
+      })
+      
+      return `Weekly on ${days} at ${time}`
+    }
+    
+    return 'Custom schedule'
   }
 
   if (loading || loadingJobs) {
@@ -234,7 +281,7 @@ export default function AutomatedJobsPage() {
                         {job.name}
                       </h3>
                       <p className="text-gray-600">
-                        r/{job.subreddit} • {job.frequency}
+                        r/{job.subreddit} • {formatFrequency(job.frequency)}
                       </p>
                     </div>
                     <span className={`px-3 py-1 rounded-full text-sm font-medium ${
