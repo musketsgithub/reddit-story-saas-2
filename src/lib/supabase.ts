@@ -42,6 +42,8 @@ export interface VideoRecord {
   video_duration: number
   text_styling: any
   title_card: any
+  is_automated: boolean
+  automated_job_name?: string
   status: 'queued' | 'processing' | 'rendering' | 'completed' | 'failed'
   progress: number
   video_url?: string
@@ -119,6 +121,8 @@ export const videoOperations = {
         video_duration: data.video.duration,
         text_styling: data.textStyling,
         title_card: data.titleCard,
+        is_automated: data.uploadSettings?.isAutomated || false,
+        automated_job_name: data.uploadSettings?.jobName,
         status: 'queued',
         progress: 0
       })
@@ -148,6 +152,8 @@ export const videoOperations = {
           video_format: data.video.format,
           video_quality: data.video.quality,
           video_duration: data.video.duration,
+          is_automated: data.uploadSettings?.isAutomated || false,
+          automated_job_name: data.uploadSettings?.jobName,
           google_drive_tokens: data.googleDriveTokens,
           status: 'queued',
           progress: 0
@@ -221,8 +227,6 @@ export const videoOperations = {
 
     return { error }
   },
-
-
 
   // Check if user has any active video generations
   async hasActiveGenerations(supabase: ReturnType<typeof createClient>, userId: string) {

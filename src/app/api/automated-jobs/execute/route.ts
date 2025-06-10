@@ -3,6 +3,9 @@ import { createServerClient } from '@/lib/supabase'
 import { filterUnusedPostsForUser, filterUnusedPostsForUserServer, markPostAsUsed, type RedditPostInfo } from '@/lib/usedPosts'
 import { uploadVideoWithFolderStructure } from '@/lib/googleDrive'
 import { fromZonedTime, toZonedTime, format } from 'date-fns-tz'
+import { captureTitleCard } from '@/lib/captureTitleCard'
+import path from 'path'
+import fs from 'fs/promises'
 
 // GET method for testing in browser
 export async function GET(request: NextRequest) {
@@ -164,8 +167,8 @@ export async function POST(request: NextRequest) {
 
 async function fetchTopStoryFromSubreddit(job: any) {
   try {
-    // Fetch top posts from Reddit (using the existing Reddit API logic)
-    const response = await fetch(`https://www.reddit.com/r/${job.subreddit}/top.json?limit=25&t=day`, {
+    // Fetch hot posts from Reddit (currently trending)
+    const response = await fetch(`https://www.reddit.com/r/${job.subreddit}/hot.json?limit=25`, {
       headers: {
         'User-Agent': 'VideoGenerator/1.0'
       }
@@ -192,25 +195,49 @@ async function fetchTopStoryFromSubreddit(job: any) {
     const unusedPosts = await filterUnusedPostsForUserServer(formattedPosts, job.user_id)
     console.log(`Execute endpoint: Found ${posts.length} posts, ${unusedPosts.length} are unused for user ${job.user_id}`)
 
-    // Filter unused posts based on job criteria
+    // Filter unused posts based on job criteria with detailed logging
+    console.log(`\n=== FILTERING CRITERIA DEBUG ===`)
+    console.log(`Job criteria:`, {
+      min_upvotes: job.min_upvotes,
+      min_comments: job.min_comments,
+      exclude_nsfw: job.exclude_nsfw,
+      story_length_min: job.story_length_min,
+      story_length_max: job.story_length_max
+    })
+    
     const suitablePosts = unusedPosts.filter((post: any) => {
       const originalPost = posts.find((p: any) => p.data.id === post.id)?.data
-      if (!originalPost) return false
+      if (!originalPost) {
+        console.log(`❌ Post ${post.id}: Original post not found`)
+        return false
+      }
       
-      return (
-        originalPost.ups >= job.min_upvotes &&
-        originalPost.num_comments >= job.min_comments &&
-        (!job.exclude_nsfw || !originalPost.over_18) &&
-        originalPost.selftext &&
-        originalPost.selftext.length >= job.story_length_min &&
-        originalPost.selftext.length <= job.story_length_max &&
-        !originalPost.stickied &&
-        !originalPost.distinguished
-      )
+      const checks = {
+        upvotes: originalPost.ups >= job.min_upvotes,
+        comments: originalPost.num_comments >= job.min_comments,
+        nsfw: !job.exclude_nsfw || !originalPost.over_18,
+        hasContent: !!originalPost.selftext,
+        lengthMin: originalPost.selftext?.length >= job.story_length_min,
+        lengthMax: originalPost.selftext?.length <= job.story_length_max,
+        notStickied: !originalPost.stickied,
+        notDistinguished: !originalPost.distinguished
+      }
+      
+      const passed = Object.values(checks).every(check => check)
+      
+      console.log(`${passed ? '✅' : '❌'} Post "${originalPost.title.slice(0, 50)}..." (${originalPost.ups} ups, ${originalPost.num_comments} comments, ${originalPost.selftext?.length || 0} chars)`)
+      console.log(`   Checks:`, checks)
+      
+      return passed
     })
 
+    console.log(`\n=== FILTERING RESULTS ===`)
+    console.log(`Total posts from Reddit: ${posts.length}`)
+    console.log(`Unused posts: ${unusedPosts.length}`)
+    console.log(`Suitable posts after filtering: ${suitablePosts.length}`)
+
     if (suitablePosts.length === 0) {
-      console.log('No unused suitable posts found in execute endpoint')
+      console.log('❌ No unused suitable posts found in execute endpoint')
       return null
     }
 
@@ -223,6 +250,7 @@ async function fetchTopStoryFromSubreddit(job: any) {
       content: selectedPost.selftext,
       author: selectedPost.author,
       score: selectedPost.ups,
+      num_comments: selectedPost.num_comments,
       created_utc: selectedPost.created_utc,
       subreddit: job.subreddit,
       permalink: selectedPost.permalink
@@ -237,81 +265,127 @@ async function fetchTopStoryFromSubreddit(job: any) {
 async function generateVideoForStory(story: any, job: any) {
   try {
     const supabase = createServerClient()
-    const jobId = crypto.randomUUID() // Use standard UUID format
     
-    console.log(`Creating queued video job for automated job ${job.name}, story: ${story.title}`)
-
-    // Generate title card image first
-    const titleCardData = {
-      ...job.title_card_settings,
-      postTitle: story.title,
-      username: story.author
-    }
-    
-    const titleCardImage = await generateTitleCardImage(titleCardData, story)
-    
-    // Create video record in QUEUED status for your backend to process
-    const { data: video, error: createError } = await supabase
-      .from('videos')
-      .insert({
-        job_id: jobId,
-        user_id: job.user_id,
-        story_id: story.id,
-        story_title: story.title,
-        story_content: story.content,
-        story_author: story.author,
-        story_subreddit: story.subreddit,
-        voice_id: job.voice_settings.voice_id,
-        voice_name: job.voice_settings.name,
-        background_music_id: job.video_settings.backgroundMusic?.id || '',
-        background_music_name: job.video_settings.backgroundMusic?.name || '',
-        background_music_url: job.video_settings.backgroundMusic?.url || '',
-        background_music_volume: job.video_settings.backgroundMusic?.volume || 0,
-        video_background: job.video_settings.videoBackground?.id || job.video_settings.background,
-        video_format: 'mp4',
-        video_quality: 'high',
-        video_duration: 60,
-        title_card: titleCardData,
-        text_styling: job.text_styling_settings,
-        automated_job_id: job.id, // Mark this as an automated job
-        automated_job_name: job.name, // Include job name for reference
-        status: 'queued', // QUEUED for your backend to process
-        progress: 0
-      })
-      .select()
+    // Get user's Google Drive tokens
+    const { data: profile, error: profileError } = await supabase
+      .from('user_profiles')
+      .select('google_drive_access_token, google_drive_refresh_token')
+      .eq('user_id', job.user_id)
       .single()
 
-    if (createError) {
-      throw new Error(`Failed to create video record: ${createError.message}`)
+    if (profileError || !profile?.google_drive_access_token || !profile?.google_drive_refresh_token) {
+      throw new Error('Google Drive tokens not found for user')
     }
+    
+    const formData = new FormData()
+    
+    // --- Prepare Title Card Data ---
+    const titleCardSettings = job.title_card_settings || {};
+    const finalTitleCardData = {
+      username: titleCardSettings.username === '[Dynamic Author]'
+        ? story.author
+        : titleCardSettings.username || story.author,
+      postTitle: titleCardSettings.postTitle === '[Dynamic Title]'
+        ? story.title
+        : titleCardSettings.postTitle || story.title,
+      upvotes: titleCardSettings.upvotes !== undefined
+        ? titleCardSettings.upvotes.toString()
+        : story.score?.toString() || '0',
+      comments: titleCardSettings.comments !== undefined
+        ? titleCardSettings.comments.toString()
+        : story.num_comments?.toString() || '0',
+      profileColor: titleCardSettings.profileColor || '#FF4500',
+      showProfilePic: titleCardSettings.showProfilePic !== false,
+      cardWidth: titleCardSettings.cardWidth || 800,
+      showTrophies: titleCardSettings.showTrophies !== false
+    };
+    // -----------------------------
 
-    // Upload title card image to Supabase storage if generated
-    if (titleCardImage) {
-      console.log('Uploading title card image to Supabase storage...');
-      try {
-        // Convert Blob to ArrayBuffer for Supabase storage
-        const imageArrayBuffer = await titleCardImage.arrayBuffer();
-        const { error: uploadError } = await supabase
-          .storage
-          .from('title-cards')
-          .upload(`${jobId}/title-card.png`, imageArrayBuffer, {
-            contentType: 'image/png'
-          });
-
-        if (uploadError) {
-          console.error('Error uploading title card:', uploadError);
-          // Don't fail the whole request if title card upload fails
-        } else {
-          console.log('Successfully uploaded title card image');
-        }
-      } catch (imageError) {
-        console.error('Error processing title card image:', imageError);
+    const videoData = {
+      story: {
+        id: story.id,
+        title: story.title,
+        content: story.content,
+        author: story.author,
+        subreddit: story.subreddit
+      },
+      voice: {
+        voice_id: job.voice_settings.voice_id || 'default',
+        name: job.voice_settings.name || 'Default Voice'
+      },
+      backgroundMusic: job.video_settings.backgroundMusic ? {
+        id: job.video_settings.backgroundMusic.id || 'fallen_down',
+        name: job.video_settings.backgroundMusic.name || 'Default Music',
+        url: job.video_settings.backgroundMusic.url || '/fallen_down.mp3',
+        volume: job.video_settings.musicVolume || 30
+      } : {
+        id: 'fallen_down',
+        name: 'Fallen Down',
+        url: '/fallen_down.mp3',
+        volume: 30
+      },
+      video: {
+        background: job.video_settings.videoBackground?.id || job.video_settings.background || 'minecraft',
+        format: job.video_settings.format || 'mp4',
+        quality: job.video_settings.quality || '1080p',
+        duration: job.video_settings.duration || 60
+      },
+      textStyling: job.text_styling_settings || {
+        textColor: '#ffffff',
+        fontFamily: 'Arial',
+        fontSize: 24,
+        fontWeight: 'normal',
+        textAlign: 'center',
+        hasBackground: true,
+        backgroundColor: '#000000',
+        backgroundOpacity: 0.7,
+        hasShadow: true
+      },
+      titleCard: finalTitleCardData,
+      userId: job.user_id,
+      createdAt: new Date().toISOString(),
+      googleDriveTokens: {
+        access_token: profile.google_drive_access_token,
+        refresh_token: profile.google_drive_refresh_token
+      },
+      uploadSettings: {
+        isAutomated: true,
+        jobName: job.name  // Use job name for automated job folders
       }
-    } else {
-      console.log('No title card image generated');
     }
 
-    // Mark the Reddit post as used immediately for automated jobs
+    // Add the data as a blob (matching the expected format)
+    formData.append('data', new Blob([JSON.stringify(videoData)], { type: 'application/json' }))
+    
+    // Add upload settings as separate form fields for Python backend compatibility
+    formData.append('isAutomated', 'true')
+    formData.append('jobName', job.name)
+    
+    // For automated jobs, generate a title card image using Puppeteer
+    const tempPath = path.join('/tmp', `title-card-${Date.now()}.png`);
+    await captureTitleCard({
+      ...finalTitleCardData,
+      outputPath: tempPath
+    });
+    const titleCardImageData = await fs.readFile(tempPath);
+    formData.append('titleCardImage', new Blob([titleCardImageData]), 'title-card.png');
+    await fs.unlink(tempPath);
+    
+    // Call the existing video generation API to actually CREATE the job
+    const response = await fetch(`${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/video/generate`, {
+      method: 'POST',
+      body: formData
+    })
+
+    if (!response.ok) {
+      const errorText = await response.text()
+      throw new Error(`Video generation failed: ${response.status} - ${errorText}`)
+    }
+
+    const result = await response.json()
+    console.log(`Video job ${result.jobId} created successfully for backend processing`)
+
+    // Mark the Reddit post as used after successful video job creation
     try {
       const postInfo = {
         id: story.id,
@@ -319,17 +393,17 @@ async function generateVideoForStory(story: any, job: any) {
         permalink: story.permalink,
         author: story.author,
         score: story.score,
-        virality_score: story.virality_score, // Include virality score
+        virality_score: story.virality_score,
         subreddit: story.subreddit
       }
       
-      console.log(`Attempting to mark post as used:`, postInfo)
+      console.log(`Marking post as used after video job creation:`, postInfo)
       
       const markResult = await markPostAsUsed(
         postInfo,
         job.user_id,
-        jobId,
-        'automated' // Mark as automated
+        result.jobId,
+        'automated'
       )
       
       if (markResult) {
@@ -342,11 +416,9 @@ async function generateVideoForStory(story: any, job: any) {
       // Don't fail the video generation if tracking fails
     }
 
-    console.log(`Video job ${jobId} created in queued status for backend processing`)
-
     return {
       success: true,
-      videoId: jobId
+      videoId: result.jobId
     }
 
   } catch (error) {
@@ -384,75 +456,86 @@ async function updateJobNextRunTime(supabase: any, job: any) {
 }
 
 function calculateNextRunTime(frequency: any): string {
+  //=============== PARSE INCOMING DATA ===============
+  // The frequency object can sometimes be passed as a string from the DB.
+  // We must parse it into a JSON object before we can use it.
+  let freqObject;
+  if (typeof frequency === 'string') {
+    try {
+      freqObject = JSON.parse(frequency);
+    } catch (e) {
+      console.error('[SCHEDULER] CRITICAL ERROR: Could not parse frequency string!', frequency);
+      return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    }
+  } else {
+    freqObject = frequency; // It's already an object
+  }
+  //=====================================================
+
+  console.log(`\n[SCHEDULER START] ===============================================`);
+  console.log(`[SCHEDULER] Received frequency object:`, JSON.stringify(freqObject, null, 2));
+
   const timeZone = 'America/New_York';
 
-  // Handle daily frequency based on user's clear logic
-  if (frequency.type === 'daily' && frequency.dailyTimes?.length > 0) {
-    const now = new Date();
+  if (freqObject.type === 'daily' && freqObject.dailyTimes?.length > 0) {
+    const now = new Date(); // Current time in UTC
     const nowInTargetTz = toZonedTime(now, timeZone);
+    console.log(`[SCHEDULER] Current time is ${now.toISOString()} UTC`);
 
-    // 1. Sort the scheduled times chronologically
-    const sortedTimes = frequency.dailyTimes.sort((a: string, b: string) => {
+    // 1. Sort the times to ensure we check them in chronological order
+    const sortedTimes = freqObject.dailyTimes.sort((a: string, b: string) => {
       const [aHour, aMinute] = a.split(':').map(Number);
       const [bHour, bMinute] = b.split(':').map(Number);
-      return aHour * 60 + aMinute - (bHour * 60 + bMinute);
+      return (aHour * 60 + aMinute) - (bHour * 60 + bMinute);
     });
+    console.log(`[SCHEDULER] Sorted daily times for checking: ${JSON.stringify(sortedTimes)}`);
 
-    // 2. Find the next scheduled time for today
-    const currentHour = nowInTargetTz.getHours();
-    const currentMinute = nowInTargetTz.getMinutes();
-    const currentTimeMinutes = currentHour * 60 + currentMinute;
-    
-    console.log(`Current time in ${timeZone}: ${currentHour}:${currentMinute} (${currentTimeMinutes} minutes)`);
-    console.log(`Available time slots: ${JSON.stringify(sortedTimes)}`);
-    
-    // Find the next time slot that hasn't passed yet
+    // 2. Loop through today's times to find the next valid slot
     for (const time of sortedTimes) {
       const [hour, minute] = time.split(':').map(Number);
-      const timeSlotMinutes = hour * 60 + minute;
       
-      console.log(`Checking time slot ${hour}:${minute} (${timeSlotMinutes} minutes)`);
-      
-      // Skip times that have already passed or are currently running
-      // Add a small buffer (30 seconds) to avoid skipping the next time if it's very close
-      const isRunningOrPassed = timeSlotMinutes < currentTimeMinutes || 
-                               (timeSlotMinutes === currentTimeMinutes && nowInTargetTz.getSeconds() > 30);
-      
-      if (isRunningOrPassed) {
-        console.log(`  Skipping ${hour}:${minute} - already passed or currently running`);
-        continue;
-      }
-      
-      // Found next time slot today
-      console.log(`  Found next time slot today: ${hour}:${minute}`);
       const todayCandidateStr = `${nowInTargetTz.getFullYear()}-${String(nowInTargetTz.getMonth() + 1).padStart(2, '0')}-${String(nowInTargetTz.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
-      const todayUTC = fromZonedTime(todayCandidateStr, timeZone);
+      const candidateUTC = fromZonedTime(todayCandidateStr, timeZone);
       
-      console.log(`Found next run time for today: ${todayUTC.toISOString()}`);
-      return todayUTC.toISOString();
+      console.log(`[SCHEDULER] --- Checking candidate: ${time} today ---`);
+      console.log(`[SCHEDULER] Comparing candidate ${candidateUTC.toISOString()} > ${now.toISOString()}`);
+
+      // 3. The crucial check: is this candidate time in the future?
+      if (candidateUTC > now) {
+        console.log(`[SCHEDULER] SUCCESS: Found next run time.`);
+        console.log(`[SCHEDULER END] Returning: ${candidateUTC.toISOString()}`);
+        console.log(`===========================================================\n`);
+        return candidateUTC.toISOString();
+      } else {
+        console.log(`[SCHEDULER] INFO: Candidate has passed.`);
+      }
     }
 
-    // If all of today's times have passed -> pick the first time tomorrow
+    // 4. If we get here, all times for today have passed.
+    console.log(`[SCHEDULER] All times for today have passed. Scheduling for tomorrow.`);
     const firstTimeTomorrow = sortedTimes[0];
     const [hour, minute] = firstTimeTomorrow.split(':').map(Number);
+    
     const tomorrowInTargetTz = new Date(nowInTargetTz);
     tomorrowInTargetTz.setDate(tomorrowInTargetTz.getDate() + 1);
     
     const tomorrowCandidateStr = `${tomorrowInTargetTz.getFullYear()}-${String(tomorrowInTargetTz.getMonth() + 1).padStart(2, '0')}-${String(tomorrowInTargetTz.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
     const tomorrowUTC = fromZonedTime(tomorrowCandidateStr, timeZone);
     
-    console.log(`All times passed for today. Scheduling for tomorrow: ${tomorrowUTC.toISOString()}`);
+    console.log(`[SCHEDULER] SUCCESS: Scheduling for first time tomorrow: ${firstTimeTomorrow}`);
+    console.log(`[SCHEDULER END] Returning: ${tomorrowUTC.toISOString()}`);
+    console.log(`===========================================================\n`);
     return tomorrowUTC.toISOString();
   }
 
-  // Fallback for weekly or other types (re-using previous weekly logic for now)
-  if (frequency.type === 'weekly') {
+  // Fallback for weekly or other types
+  if (freqObject.type === 'weekly') {
     const nowInTargetTz = toZonedTime(new Date(), timeZone)
-    const [targetHour, targetMinute] = frequency.weeklyTime!.split(':').map(Number)
+    const [targetHour, targetMinute] = freqObject.weeklyTime!.split(':').map(Number)
     const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
     const weeklyNextRuns: Date[] = []
     
-    frequency.weeklyDays?.forEach((dayName: string) => {
+    freqObject.weeklyDays?.forEach((dayName: string) => {
       const targetDay = dayNames.indexOf(dayName.toLowerCase())
       const currentDay = nowInTargetTz.getDay()
       
@@ -477,13 +560,16 @@ function calculateNextRunTime(frequency: any): string {
   }
 
   // Absolute fallback
+  console.error('[SCHEDULER] ERROR: Could not determine next run time from frequency object. Falling back to 24 hours.', freqObject);
+  console.log(`[SCHEDULER END] Returning fallback time.`);
+  console.log(`===========================================================\n`);
   return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 }
 
 async function generateTitleCardImage(titleCardSettings: any, story: any) {
   try {
-    // Generate HTML for the title card (similar to what RedditTitleCard component does)
-    const cardHtml = generateTitleCardHTML(titleCardSettings, story)
+    // Generate HTML that exactly matches the React component structure
+    const cardHtml = generateExactTitleCardHTML(titleCardSettings, story)
     
     // Call the render-html endpoint to convert HTML to image
     const response = await fetch(`${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/render-html`, {
@@ -494,8 +580,8 @@ async function generateTitleCardImage(titleCardSettings: any, story: any) {
       body: JSON.stringify({
         html: cardHtml,
         width: titleCardSettings.cardWidth || 800,
-        height: 400, // Estimated height for title cards
-        wait_time: 500
+        height: 500, // Give more height for the container
+        wait_time: 1000
       })
     })
 
@@ -514,111 +600,125 @@ async function generateTitleCardImage(titleCardSettings: any, story: any) {
   }
 }
 
-function generateTitleCardHTML(titleCardSettings: any, story: any) {
-  // Generate HTML that matches the RedditTitleCard component structure
-  const username = titleCardSettings.username || story.author
-  const postTitle = story.title
-  const upvotes = titleCardSettings.upvotes || story.score?.toString() || '0'
-  const comments = titleCardSettings.comments || '0'
-  const profileColor = titleCardSettings.profileColor || '#FF4500'
-  const showProfilePic = titleCardSettings.showProfilePic !== false
-  const cardWidth = titleCardSettings.cardWidth || 800
+function generateExactTitleCardHTML(titleCardSettings: any, story: any) {
+  const username = titleCardSettings.username;
+  const postTitle = titleCardSettings.postTitle;
+  const upvotes = titleCardSettings.upvotes;
+  const comments = titleCardSettings.comments;
+  const profileColor = titleCardSettings.profileColor || '#ff4500';
+  const showProfilePic = titleCardSettings.showProfilePic !== false;
+  const cardWidth = titleCardSettings.cardWidth || 800;
+  const showTrophies = titleCardSettings.showTrophies !== false;
   
+  // Base64 encoded images (to avoid broken links)
+  const redditAvatarBase64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAsTAAALEwEAmpwYAAADaklEQVR4nO2Yz2tTQRTFa2q1trXWVm1t1dZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1trbtfEh9Q+QD/PgwWQy7817985Mki4uhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBC/FeSDUjbIK1HLKNdyJqRdSCqEesrZG3Iepb1CbINZhvWZtZR7E0pJSSJdZu1LusbZKvWb9g/QLaFbIvZBrUN6zjrKPamlBKSxLrNWpf1DbJV6zfsHyDbQrbFbIPajnWcdRR7U0oJSWLdZq3L+gbZqvUb9g+QbSHbYrZBbcc6zjqKvSmlhCSxbrPWZX2DbNX6DfsHyLaQbTHboLZjHWcdxd6UUkKSWLdZ67K+QbZq/Yb9A2RbyLaYbVDbsY6zjmJvSikhSazbrHVZ3yBbtX7D/gGyLWRbzDao7VjHWUexN6WUkCTWbda6rG+QrVq/Yf8A2RayLWYb1Has46yj2JtSSleSDUjbkLUjakelFFXlAZnIv+L2R/7f8JVCPsSdlA0omlC+QZxpVU5mS9aWzDZYb8jvKPeglC1Zi7KFpkHmGsQ7lPUMZb/Q1ibZzqWWEpLE8g21hfx29w8Ct1q/KGUryy6y+/w+7/f5fd7P83q9nu93tGwt0w/lBCexPFu/q1K8nQ9C9xuy/VBKNXKmbY/Zt7NveJ/Q3mBrN8x+0D1QjusSdyEtK+QkKxYgOVtAz+gBHiQcW2wQK6Wtj6u3Ie3pxM1Ie0LrVtNXsw/kQjmcJJYvdTqb5Q2w/QFMK7IaZaOSbLI1RW6W2jN8B4qKlONT6yxE/kcpZ6rGXch6EhVrQNpNmfO9dJQ6+9Q6O2+b85R1BXuz9vSBL3+lT7jYBpbYN9oWi7EJFttLr3Pds15t9ZFGKUdc3IMSJhLJcGzxU9xm31+T7Kdwb9a+Q8ELfzOe8T6hv7fbX8Y3kN9h/d+S71EucRcJSb0kvT3WTEoaJ6+3m6z7lG1KQeLeHq93V7/fv+4L9KZZdyDVFiK7y7oH2afUOst6W6lj1rvgJ8QQJ3ehlDIlaY/ZwJvJKjv31LJLKb/qQfTnfY+6GaGUQwlZOH6H4lOJW5Cb5dg6+95PJoQQQgghhBBCCCGEEEIIIYQQQgih/+R0IvTc4+AzaHgtAAAAAElFTkSuQmCC';
+  
+  const redditTrophiesBase64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJYAAAAkCAYAAABnR7VxAAAACXBIWXMAAAsTAAALEwEAmpwYAAAGBUlEQVR4nO2ce2hTVxzHf/fFJi9N0zbNY13X2s7OdVu7tbPbdOs26xRhKCqoA1EQxSqgA58I8xR8oA4ZKmLQyccUBxNf6FgR5+xU6K2N4w3lKiGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBC/KeSDUjbIK1HLKNdyJqRdSCqEesrZG3Iepb1CbINZhvWZtZR7E0pJSSJdZu1LusbZKvWb9g/QLaFbIvZBrUN6zjrKPamlBKSxLrNWpf1DbJV6zfsHyDbQrbFbIPajnWcdRR7U0oJSWLdZq3L+gbZqvUb9g+QbSHbYrZBbcc6zjqKvSmlhCSxbrPWZX2DbNX6DfsHyLaQbTHboLZjHWcdxd6UUkKSWLdZ67K+QbZq/Yb9A2RbyLaYbVDbsY6zjmJvSikhSazbrHVZ3yBbtX7D/gGyLWRbzDao7VjHWUexN6WUkCTWbda6rG+QrVq/Yf8A2RayLWYb1Has46yj2JtSSleSDUjbkLUjakelFFXlAZnIv+L2R/7f8JVCPsSdlA0omlC+QZxpVU5mS9aWzDZYb8jvKPeglC1Zi7KFpkHmGsQ7lPUMZb/Q1ibZzqWWEpLE8g21hfx29w8Ct1q/KGUryy6y+/w+7/f5fd7P83q9nu93tGwt0w/lBCexPFu/q1K8nQ9C9xuy/VBKNXKmbY/Zt7NveJ/Q3mBrN8x+0D1QjusSdyEtK+QkKxYgOVtAz+gBHiQcW2wQK6Wtj6u3Ie3pxM1Ie0LrVtNXsw/kQjmcJJYvdTqb5Q2w/QFMK7IaZaOSbLI1RW6W2jN8B4qKlONT6yxE/kcpZ6rGXch6EhVrQNpNmfO9dJQ6+9Q6O2+b85R1BXuz9vSBL3+lT7jYBpbYN9oWi7EJFttLr3Pds15t9ZFGKUdc3IMSJhLJcGzxU9xm31+T7Kdwb9a+Q8ELfzOe8T6hv7fbX8Y3kN9h/d+S71EucRcJSb0kvT3WTEoaJ6+3m6z7lG1KQeLeHq93V7/fv+4L9KZZdyDVFiK7y7oH2afUOst6W6lj1rvgJ8QQJ3ehlDIlaY/ZwJvJKjv31LJLKb/qQfTnfY+6GaGUQwlZOH6H4lOJW5Cb5dg6+95PJoQQQgghhBBCCCGEEEIIIYQQQgih/+R0IvTc4+AzaHgtAAAAAElFTkSuQmCC';
+
+  // This HTML exactly matches what the React component renders
+  const cardHTML = `
+    <div class="flex items-center justify-center bg-gray-50 rounded-lg p-12">
+      <div class="relative">
+        <div
+          data-title-card
+          class="bg-white rounded-3xl shadow-lg p-8 flex flex-col justify-between"
+          style="width: ${cardWidth}px; height: 300px; background-color: rgb(255, 255, 255);"
+        >
+          <div class="flex items-center gap-4 mb-4">
+            ${showProfilePic ? `
+              <div
+                class="w-16 h-16 rounded-full flex items-center justify-center overflow-hidden flex-shrink-0"
+                style="background-color: ${profileColor};"
+              >
+                <img 
+                  src="${redditAvatarBase64}" 
+                  alt="Profile Avatar"
+                  class="w-full h-full object-cover"
+                />
+              </div>
+            ` : ''}
+            <div class="flex-1 min-w-0">
+              <div class="text-xl font-semibold text-gray-900 truncate">${username}</div>
+              ${showTrophies ? `
+                <div class="flex items-center gap-2 mt-1">
+                  <img 
+                    src="${redditTrophiesBase64}" 
+                    alt="Reddit Trophies" 
+                    class="h-6 object-contain"
+                  />
+                </div>
+              ` : ''}
+            </div>
+          </div>
+          
+          <div class="flex-1 flex items-center">
+            <h2 class="text-3xl font-bold text-gray-900 leading-tight line-clamp-4">
+              ${postTitle}
+            </h2>
+          </div>
+          
+          <div class="flex items-center gap-8 text-gray-600 mt-4 pt-4 border-t border-gray-100">
+            <div class="flex items-center gap-2">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11l5-5m0 0l5 5m-5-5v12"></path>
+              </svg>
+              <span class="text-lg font-medium">${upvotes}</span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"></path>
+              </svg>
+              <span class="text-lg font-medium">${comments}</span>
+            </div>
+
+            <div class="flex items-center gap-2 ml-auto">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"></path>
+              </svg>
+              <span class="text-lg font-medium">Share</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Include complete CSS with Inter font (same as most modern React apps)
   return `
     <!DOCTYPE html>
     <html>
       <head>
         <meta charset="utf-8">
+        <script src="https://cdn.tailwindcss.com"></script>
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
         <style>
+          /* Override font to match React app */
+          * {
+            font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+          }
+          /* Line clamp utility */
+          .line-clamp-4 {
+            overflow: hidden;
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 4;
+          }
+          /* Ensure proper rendering */
           body {
             margin: 0;
-            padding: 20px;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: transparent;
+            padding: 0;
             display: flex;
             justify-content: center;
             align-items: center;
             min-height: 100vh;
-          }
-          .reddit-card {
             background: white;
-            border-radius: 8px;
-            padding: 16px;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-            width: ${cardWidth}px;
-            border: 1px solid #e5e5e5;
-          }
-          .card-header {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            margin-bottom: 12px;
-          }
-          .profile-pic {
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            background: ${profileColor};
-          }
-          .username {
-            font-size: 12px;
-            color: #666;
-            font-weight: 500;
-          }
-          .post-title {
-            font-size: 16px;
-            font-weight: 500;
-            color: #1a1a1b;
-            line-height: 1.3;
-            margin-bottom: 12px;
-          }
-          .card-footer {
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            font-size: 12px;
-            color: #787c82;
-          }
-          .vote-section {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-          }
-          .arrow-up {
-            width: 16px;
-            height: 16px;
-            color: #ff4500;
-          }
-          .comments-section {
-            display: flex;
-            align-items: center;
-            gap: 4px;
           }
         </style>
       </head>
       <body>
-        <div class="reddit-card" data-title-card>
-          <div class="card-header">
-            ${showProfilePic ? `<div class="profile-pic"></div>` : ''}
-            <span class="username">u/${username}</span>
-          </div>
-          <div class="post-title">${postTitle}</div>
-          <div class="card-footer">
-            <div class="vote-section">
-              <svg class="arrow-up" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 4l8 8h-6v8h-4v-8H4l8-8z"/>
-              </svg>
-              <span>${upvotes}</span>
-            </div>
-            <div class="comments-section">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h4l4 4 4-4h4c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/>
-              </svg>
-              <span>${comments} comments</span>
-            </div>
-          </div>
-        </div>
+        ${cardHTML}
       </body>
     </html>
-  `
+  `;
 } 

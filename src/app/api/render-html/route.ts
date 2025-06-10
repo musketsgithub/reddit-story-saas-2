@@ -5,7 +5,8 @@ import { promises as fs } from 'fs';
 import path from 'path';
 
 interface HTMLContent {
-  html: string;
+  html?: string;
+  url?: string;
   width: number;
   height: number;
   wait_time?: number;

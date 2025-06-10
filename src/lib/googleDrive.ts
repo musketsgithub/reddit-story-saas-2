@@ -365,4 +365,69 @@ export async function getUserGoogleDriveStatus(userId: string) {
     mainFolderId: userProfile?.reddit_stories_folder_id,
     manualJobsFolderId: userProfile?.manual_jobs_folder_id
   }
+}
+
+// Delete video file from Google Drive
+export async function deleteVideoFromGoogleDrive(
+  fileId: string,
+  userId: string,
+  googleDriveTokens: GoogleDriveAuth
+): Promise<boolean> {
+  const supabase = createServerClient()
+  
+  // Setup authentication
+  const auth = setupGoogleAuth(googleDriveTokens)
+  
+  // Log operation start
+  const { data: operation } = await supabase
+    .from('google_drive_operations')
+    .insert({
+      user_id: userId,
+      operation_type: 'delete',
+      operation_status: 'pending',
+      file_id: fileId
+    })
+    .select()
+    .single()
+  
+  try {
+    const drive = google.drive({ version: 'v3', auth })
+    
+    // Delete the file from Google Drive
+    await drive.files.delete({
+      fileId: fileId
+    })
+    
+    // Log successful operation
+    if (operation) {
+      await supabase
+        .from('google_drive_operations')
+        .update({
+          operation_status: 'success',
+          completed_at: new Date().toISOString()
+        })
+        .eq('id', operation.id)
+    }
+    
+    console.log(`Successfully deleted file ${fileId} from Google Drive`)
+    return true
+    
+  } catch (error) {
+    console.error('Error deleting file from Google Drive:', error)
+    
+    // Log failed operation
+    if (operation) {
+      await supabase
+        .from('google_drive_operations')
+        .update({
+          operation_status: 'failed',
+          error_message: error instanceof Error ? error.message : 'Unknown error',
+          completed_at: new Date().toISOString()
+        })
+        .eq('id', operation.id)
+    }
+    
+    // Don't throw error - just return false so database deletion can still proceed
+    return false
+  }
 } 

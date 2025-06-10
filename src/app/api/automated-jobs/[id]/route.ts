@@ -166,73 +166,83 @@ export async function DELETE(
 }
 
 function calculateNextRunTime(frequency: any): string {
+  //=============== PARSE INCOMING DATA ===============
+  let freqObject;
+  if (typeof frequency === 'string') {
+    try {
+      freqObject = JSON.parse(frequency);
+    } catch (e) {
+      console.error('[SCHEDULER] CRITICAL ERROR: Could not parse frequency string!', frequency);
+      return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    }
+  } else {
+    freqObject = frequency; // It's already an object
+  }
+  //=====================================================
+
+  console.log(`\n[SCHEDULER START] ===============================================`);
+  console.log(`[SCHEDULER] Received frequency object:`, JSON.stringify(freqObject, null, 2));
+
   const timeZone = 'America/New_York';
 
-  // Handle legacy string format
-  if (typeof frequency === 'string') {
-    const now = new Date()
-    switch (frequency) {
-      case 'hourly':
-        now.setHours(now.getHours() + 1)
-        break
-      case 'daily':
-        now.setDate(now.getDate() + 1)
-        break
-      case 'weekly':
-        now.setDate(now.getDate() + 7)
-        break
-      default:
-        now.setDate(now.getDate() + 1) // Default to daily
-    }
-    return now.toISOString()
-  }
-  
-  // Handle daily frequency based on user's clear logic
-  if (frequency.type === 'daily' && frequency.dailyTimes?.length > 0) {
-    const now = new Date();
+  if (freqObject.type === 'daily' && freqObject.dailyTimes?.length > 0) {
+    const now = new Date(); // Current time in UTC
     const nowInTargetTz = toZonedTime(now, timeZone);
-
-    // 1. Sort the scheduled times chronologically
-    const sortedTimes = frequency.dailyTimes.sort((a: string, b: string) => {
+    console.log(`[SCHEDULER] Current time is ${now.toISOString()} UTC`);
+    
+    // 1. Sort the times to ensure we check them in chronological order
+    const sortedTimes = freqObject.dailyTimes.sort((a: string, b: string) => {
       const [aHour, aMinute] = a.split(':').map(Number);
       const [bHour, bMinute] = b.split(':').map(Number);
-      return aHour * 60 + aMinute - (bHour * 60 + bMinute);
+      return (aHour * 60 + aMinute) - (bHour * 60 + bMinute);
     });
+    console.log(`[SCHEDULER] Sorted daily times for checking: ${JSON.stringify(sortedTimes)}`);
 
-    // 2. Look through today's remaining scheduled times
+    // 2. Loop through today's times to find the next valid slot
     for (const time of sortedTimes) {
       const [hour, minute] = time.split(':').map(Number);
+      
       const todayCandidateStr = `${nowInTargetTz.getFullYear()}-${String(nowInTargetTz.getMonth() + 1).padStart(2, '0')}-${String(nowInTargetTz.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
-      const todayUTC = fromZonedTime(todayCandidateStr, timeZone);
+      const candidateUTC = fromZonedTime(todayCandidateStr, timeZone);
+      
+      console.log(`[SCHEDULER] --- Checking candidate: ${time} today ---`);
+      console.log(`[SCHEDULER] Comparing candidate ${candidateUTC.toISOString()} > ${now.toISOString()}`);
 
-      // 3. If you find one that hasn't happened yet -> that's your answer
-      if (todayUTC > now) {
-        console.log(`Found next run time for today: ${todayUTC.toISOString()}`);
-        return todayUTC.toISOString();
+      // 3. The crucial check: is this candidate time in the future?
+      if (candidateUTC > now) {
+        console.log(`[SCHEDULER] SUCCESS: Found next run time.`);
+        console.log(`[SCHEDULER END] Returning: ${candidateUTC.toISOString()}`);
+        console.log(`===========================================================\n`);
+        return candidateUTC.toISOString();
+      } else {
+        console.log(`[SCHEDULER] INFO: Candidate has passed.`);
       }
     }
 
-    // 4. If all of today's times have passed -> pick the first time tomorrow
+    // 4. If we get here, all times for today have passed.
+    console.log(`[SCHEDULER] All times for today have passed. Scheduling for tomorrow.`);
     const firstTimeTomorrow = sortedTimes[0];
     const [hour, minute] = firstTimeTomorrow.split(':').map(Number);
+    
     const tomorrowInTargetTz = new Date(nowInTargetTz);
     tomorrowInTargetTz.setDate(tomorrowInTargetTz.getDate() + 1);
     
     const tomorrowCandidateStr = `${tomorrowInTargetTz.getFullYear()}-${String(tomorrowInTargetTz.getMonth() + 1).padStart(2, '0')}-${String(tomorrowInTargetTz.getDate()).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
     const tomorrowUTC = fromZonedTime(tomorrowCandidateStr, timeZone);
     
-    console.log(`All times passed for today. Scheduling for tomorrow: ${tomorrowUTC.toISOString()}`);
+    console.log(`[SCHEDULER] SUCCESS: Scheduling for first time tomorrow: ${firstTimeTomorrow}`);
+    console.log(`[SCHEDULER END] Returning: ${tomorrowUTC.toISOString()}`);
+    console.log(`===========================================================\n`);
     return tomorrowUTC.toISOString();
   }
 
-  // Fallback for weekly or other types (re-using previous weekly logic for now)
-  if (frequency.type === 'weekly') {
+  if (freqObject.type === 'weekly') {
     const nowInTargetTz = toZonedTime(new Date(), timeZone)
-    const [targetHour, targetMinute] = frequency.weeklyTime!.split(':').map(Number)
+    const [targetHour, targetMinute] = freqObject.weeklyTime!.split(':').map(Number)
     const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
     const weeklyNextRuns: Date[] = []
     
-    frequency.weeklyDays?.forEach((dayName: string) => {
+    freqObject.weeklyDays?.forEach((dayName: string) => {
       const targetDay = dayNames.indexOf(dayName.toLowerCase())
       const currentDay = nowInTargetTz.getDay()
       
@@ -257,5 +267,8 @@ function calculateNextRunTime(frequency: any): string {
   }
 
   // Absolute fallback
+  console.error('[SCHEDULER] ERROR: Could not determine next run time from frequency object. Falling back to 24 hours.', freqObject);
+  console.log(`[SCHEDULER END] Returning fallback time.`);
+  console.log(`===========================================================\n`);
   return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 } 

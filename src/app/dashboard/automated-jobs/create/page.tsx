@@ -67,8 +67,8 @@ export default function CreateAutomatedJobPage() {
   const [activeCustomizeTab, setActiveCustomizeTab] = useState('voice')
   
   // Title card settings
-  const [titleCardUsername, setTitleCardUsername] = useState('AutoBot')
-  const [titleCardPostTitle] = useState('[Dynamic Reddit Post Title]') // Placeholder - will be replaced with actual story title
+  const [titleCardUsername, setTitleCardUsername] = useState('[Dynamic Author]')
+  const [titleCardPostTitle, setTitleCardPostTitle] = useState('[Dynamic Title]')
   const [titleCardUpvotes, setTitleCardUpvotes] = useState('1.2k')
   const [titleCardComments, setTitleCardComments] = useState('234')
   const [titleCardSelectedAwards, setTitleCardSelectedAwards] = useState<number[]>([0, 1, 2])
@@ -86,7 +86,8 @@ export default function CreateAutomatedJobPage() {
   
   // Title card settings (basic defaults)
   const [titleCardSettings, setTitleCardSettings] = useState({
-    username: 'AutoBot',
+    username: '[Dynamic Author]',
+    postTitle: '[Dynamic Title]',
     upvotes: '1.2k',
     comments: '234',
     selectedAwards: [0, 1, 2],
@@ -349,6 +350,7 @@ export default function CreateAutomatedJobPage() {
           },
           titleCardSettings: {
             username: titleCardUsername,
+            postTitle: titleCardPostTitle,
             upvotes: titleCardUpvotes,
             comments: titleCardComments,
             selectedAwards: titleCardSelectedAwards,
@@ -606,21 +608,21 @@ export default function CreateAutomatedJobPage() {
                       <input
                         type="range"
                         min="1"
-                        max="3"
+                        max="5"
                         value={timesPerDay}
                         onChange={(e) => {
                           const newCount = parseInt(e.target.value)
                           setTimesPerDay(newCount)
                           // Adjust times array
-                          const newTimes = ['09:00', '15:00', '21:00'].slice(0, newCount)
+                          const newTimes = ['09:00', '12:00', '15:00', '18:00', '21:00'].slice(0, newCount)
                           setDailyTimes(newTimes)
                         }}
                         className="w-full h-2 bg-gray-200 rounded-lg cursor-pointer"
                       />
                       <div className="flex justify-between text-xs text-gray-500 mt-1">
                         <span>1 time</span>
-                        <span>2 times</span>
                         <span>3 times</span>
+                        <span>5 times</span>
                       </div>
                     </div>
 
@@ -1040,7 +1042,7 @@ export default function CreateAutomatedJobPage() {
                     username={titleCardUsername}
                     setUsername={setTitleCardUsername}
                     postTitle={titleCardPostTitle}
-                    setPostTitle={() => {}} // Dummy function - post title will be dynamic
+                    setPostTitle={setTitleCardPostTitle}
                     upvotes={titleCardUpvotes}
                     setUpvotes={setTitleCardUpvotes}
                     comments={titleCardComments}
@@ -1057,6 +1059,7 @@ export default function CreateAutomatedJobPage() {
                     onImageCapture={(imageData) => handleTitleCardSave(
                       {
                         username: titleCardUsername,
+                        postTitle: titleCardPostTitle,
                         upvotes: titleCardUpvotes,
                         comments: titleCardComments,
                         cardWidth: titleCardCardWidth,

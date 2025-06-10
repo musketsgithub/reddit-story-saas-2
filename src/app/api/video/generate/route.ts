@@ -91,6 +91,17 @@ export async function POST(request: NextRequest) {
     // Get the form data
     const formData = await request.formData();
     
+    // Debug: Log all form fields
+    console.log('=== FORM DATA DEBUG ===');
+    for (const [key, value] of formData.entries()) {
+      if (key === 'data') {
+        console.log(`${key}: [JSON Blob - ${value instanceof Blob ? value.size : 'unknown'} bytes]`);
+      } else {
+        console.log(`${key}: ${value}`);
+      }
+    }
+    console.log('=====================');
+    
     // Get the JSON data
     const dataBlob = formData.get('data') as Blob;
     if (!dataBlob) {
@@ -107,6 +118,7 @@ export async function POST(request: NextRequest) {
     console.log('Story data:', body.story);
     console.log('Voice data:', body.voice);
     console.log('Video data:', body.video);
+    console.log('Upload settings:', body.uploadSettings);
     console.log('Google Drive tokens provided:', !!body.googleDriveTokens);
 
     // Get the title card image if it exists
@@ -134,23 +146,8 @@ export async function POST(request: NextRequest) {
     // Create Supabase server client (bypasses RLS)
     const supabase = createServerClient();
 
-    // Check if user has any active video generations
-    const { hasActive, error: checkError } = await videoOperations.hasActiveGenerations(supabase, body.userId);
-    
-    if (checkError) {
-      console.error('Error checking active generations:', checkError);
-      return NextResponse.json(
-        { error: 'Database error', details: 'Failed to check active generations' },
-        { status: 500 }
-      );
-    }
-
-    if (hasActive) {
-      return NextResponse.json(
-        { error: 'Active generation exists', details: 'You already have a video being generated. Please wait for it to complete before starting a new one.' },
-        { status: 409 }
-      );
-    }
+    // Note: Removed active generation check to allow multiple concurrent videos
+    // Users can now generate multiple videos simultaneously
 
     // Generate a unique job ID
     const jobId = crypto.randomUUID();

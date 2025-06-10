@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient, videoOperations } from '@/lib/supabase'
 import { removeUsedPost } from '@/lib/usedPosts'
+import { deleteVideoFromGoogleDrive } from '@/lib/googleDrive'
 
 export async function GET(request: NextRequest) {
   try {
@@ -84,7 +85,65 @@ export async function DELETE(request: NextRequest) {
 
     console.log('Attempting to delete video with jobId:', jobId)
     
-    // First, delete any job_executions that reference this video
+    // First, get the video details to check for Google Drive file ID
+    const { data: video, error: fetchError } = await videoOperations.getVideoByJobId(supabase, jobId)
+    
+    if (fetchError) {
+      console.error('Error fetching video details:', fetchError)
+      return NextResponse.json(
+        { error: 'Failed to fetch video details', details: fetchError.message },
+        { status: 500 }
+      )
+    }
+    
+    if (!video) {
+      return NextResponse.json(
+        { error: 'Video not found' },
+        { status: 404 }
+      )
+    }
+    
+    // Delete from Google Drive if file ID exists
+    if (video.google_drive_file_id) {
+      console.log('Attempting to delete from Google Drive, file ID:', video.google_drive_file_id)
+      
+      try {
+        // Get user's Google Drive tokens
+        const { data: userProfile } = await supabase
+          .from('user_profiles')
+          .select('google_drive_access_token, google_drive_refresh_token')
+          .eq('user_id', userId)
+          .single()
+        
+        if (userProfile?.google_drive_access_token && userProfile?.google_drive_refresh_token) {
+          const googleDriveTokens = {
+            access_token: userProfile.google_drive_access_token,
+            refresh_token: userProfile.google_drive_refresh_token
+          }
+          
+          const deleteSuccess = await deleteVideoFromGoogleDrive(
+            video.google_drive_file_id,
+            userId,
+            googleDriveTokens
+          )
+          
+          if (deleteSuccess) {
+            console.log('Successfully deleted from Google Drive')
+          } else {
+            console.log('Failed to delete from Google Drive, but continuing with database deletion')
+          }
+        } else {
+          console.log('No Google Drive tokens found, skipping Google Drive deletion')
+        }
+      } catch (error) {
+        console.error('Error during Google Drive deletion (non-critical):', error)
+        // Continue with database deletion even if Google Drive deletion fails
+      }
+    } else {
+      console.log('No Google Drive file ID found, skipping Google Drive deletion')
+    }
+    
+    // Delete any job_executions that reference this video
     console.log('Deleting related job_executions records...')
     const { error: execDeleteError } = await supabase
       .from('job_executions')
@@ -98,7 +157,7 @@ export async function DELETE(request: NextRequest) {
       console.log('Job_executions records deleted successfully')
     }
     
-    // Now delete the video
+    // Now delete the video from database
     const { error } = await videoOperations.deleteVideo(supabase, jobId)
     
     if (error) {

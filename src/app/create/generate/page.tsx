@@ -146,6 +146,12 @@ export default function GeneratePage() {
       const dataBlob = new Blob([JSON.stringify(data)], { type: 'application/json' });
       formData.append('data', dataBlob);
 
+      // Add upload settings as separate form fields for Python backend compatibility
+      formData.append('isAutomated', data.uploadSettings?.isAutomated ? 'true' : 'false')
+      if (data.uploadSettings?.jobName) {
+        formData.append('jobName', data.uploadSettings.jobName)
+      }
+
       // If we have a title card image, append it
       if (data.titleCard?.imageData) {
         // Convert base64 to blob
