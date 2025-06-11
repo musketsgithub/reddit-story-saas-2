@@ -2,6 +2,11 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function middleware(request: NextRequest) {
+  // Exclude the execute endpoint from auth/session checks
+  if (request.nextUrl.pathname === '/api/automated-jobs/execute') {
+    return NextResponse.next();
+  }
+
   // Since the matcher only includes protected routes, we know this needs protection
   const pathname = request.nextUrl.pathname
   console.log('Middleware running on:', pathname)
@@ -84,8 +89,7 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     '/dashboard/:path*',
-    // Exclude /api/automated-jobs/execute from middleware
-    '/api/automated-jobs/(?!execute$).*',
+    '/api/automated-jobs/:path*',
     '/api/reddit/:path*',
     '/api/jobs/:path*'
   ]
