@@ -4,6 +4,7 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
     const userId = searchParams.get('userId')
+    const redirect = searchParams.get('redirect') || ''
 
     if (!userId) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 })
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
       scope: 'https://www.googleapis.com/auth/drive.file',
       access_type: 'offline',
       prompt: 'consent',
-      state: userId // Pass userId in state to identify the user in callback
+      state: JSON.stringify({ userId, redirect }) // Pass both userId and redirect URL
     })
 
     const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`

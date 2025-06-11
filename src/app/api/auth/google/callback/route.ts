@@ -1,11 +1,11 @@
-import { NextRequest } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { createServerClient } from '@/lib/supabase'
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
     const code = searchParams.get('code')
-    const state = searchParams.get('state') // This is the userId
+    const state = searchParams.get('state')
     const error = searchParams.get('error')
 
     // Handle OAuth error
@@ -18,13 +18,26 @@ export async function GET(request: NextRequest) {
     }
 
     if (!code || !state) {
-      return new Response(
-        `<html><body><script>window.close();</script><p>Missing authorization code or user ID. You can close this window.</p></body></html>`,
-        { headers: { 'Content-Type': 'text/html' } }
-      )
+      return NextResponse.json({ error: 'Missing authorization code or state' }, { status: 400 })
     }
 
-    const userId = state
+    // Parse state to get userId and redirect URL
+    let userId: string
+    let redirectUrl = '/dashboard' // default fallback
+    try {
+      const parsedState = JSON.parse(state)
+      userId = parsedState.userId
+      if (parsedState.redirect) {
+        redirectUrl = parsedState.redirect
+      }
+    } catch (error) {
+      // Fallback for old state format (just userId string)
+      userId = state
+    }
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Invalid state parameter' }, { status: 400 })
+    }
 
     // Exchange authorization code for tokens
     const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
@@ -119,31 +132,11 @@ export async function GET(request: NextRequest) {
 
     console.log(`Successfully stored Google Drive tokens for user ${userId}`)
 
-    // Return success page that closes the popup
-    return new Response(
-      `<html>
-        <body>
-          <script>
-            // Notify parent window and close popup
-            if (window.opener) {
-              window.opener.postMessage({ type: 'GOOGLE_OAUTH_SUCCESS' }, '*');
-            }
-            window.close();
-          </script>
-          <div style="font-family: Arial, sans-serif; text-align: center; padding: 50px;">
-            <h2>✅ Google Drive Connected!</h2>
-            <p>You can close this window.</p>
-          </div>
-        </body>
-      </html>`,
-      { headers: { 'Content-Type': 'text/html' } }
-    )
+    // Redirect back to the original page instead of showing success page
+    return NextResponse.redirect(redirectUrl, 302)
 
   } catch (error) {
-    console.error('Error in OAuth callback:', error)
-    return new Response(
-      `<html><body><script>window.close();</script><p>An error occurred. You can close this window.</p></body></html>`,
-      { headers: { 'Content-Type': 'text/html' } }
-    )
+    console.error('Error in Google OAuth callback:', error)
+    return NextResponse.json({ error: 'OAuth callback failed' }, { status: 500 })
   }
 } 

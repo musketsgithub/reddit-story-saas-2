@@ -133,7 +133,7 @@ export default function CreateAutomatedJobPage() {
     
     setGoogleDriveConnecting(true)
     try {
-      const response = await fetch(`/api/auth/google/connect?userId=${user.id}`)
+      const response = await fetch(`/api/auth/google/connect?userId=${user.id}&redirect=${encodeURIComponent(window.location.href)}`)
       if (response.ok) {
         const data = await response.json()
         // Detect mobile device
