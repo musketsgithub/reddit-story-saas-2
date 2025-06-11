@@ -2,8 +2,15 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function middleware(request: NextRequest) {
-  // Exclude the execute endpoint from auth/session checks
-  if (request.nextUrl.pathname === '/api/automated-jobs/execute') {
+  // Exclude specific endpoints from auth/session checks
+  const excludedPaths = [
+    '/api/automated-jobs/execute',
+    '/api/title-card/page',
+    '/api/test-title-card',
+    '/title-card/preview'
+  ];
+  
+  if (excludedPaths.some(path => request.nextUrl.pathname.startsWith(path))) {
     return NextResponse.next();
   }
 
