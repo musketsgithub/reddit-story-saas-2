@@ -136,9 +136,15 @@ export default function CreateAutomatedJobPage() {
       const response = await fetch(`/api/auth/google/connect?userId=${user.id}`)
       if (response.ok) {
         const data = await response.json()
-        // Open OAuth popup
+        // Detect mobile device
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
+        if (isMobile) {
+          // Redirect the whole page on mobile
+          window.location.href = data.authUrl
+          return
+        }
+        // Open OAuth popup on desktop
         const popup = window.open(data.authUrl, 'googleOAuth', 'width=500,height=600')
-        
         // Listen for postMessage from popup
         const handleMessage = (event: MessageEvent) => {
           console.log('Received message from popup:', event.data)
@@ -153,9 +159,7 @@ export default function CreateAutomatedJobPage() {
             window.removeEventListener('message', handleMessage)
           }
         }
-        
         window.addEventListener('message', handleMessage)
-        
         // Fallback: Listen for popup closure
         const checkClosed = setInterval(() => {
           if (popup?.closed) {
