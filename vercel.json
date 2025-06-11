@@ -2,8 +2,7 @@
   "crons": [
     {
       "path": "/api/automated-jobs/execute",
-      "schedule": "* * * * *",
-      "method": "POST"
+      "schedule": "* * * * *"
     }
   ]
 } 

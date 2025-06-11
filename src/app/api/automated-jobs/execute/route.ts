@@ -9,11 +9,8 @@ import fs from 'fs/promises'
 
 // GET method for testing in browser
 export async function GET(request: NextRequest) {
-  return NextResponse.json({
-    message: 'Automated Jobs Execute Endpoint',
-    info: 'This endpoint processes due automated jobs. Use POST method to execute jobs.',
-    usage: 'POST with Authorization: Bearer <CRON_SECRET> header'
-  })
+  // Call the POST handler logic for GET requests (for Vercel cron compatibility)
+  return POST(request);
 }
 
 export async function POST(request: NextRequest) {
