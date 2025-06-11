@@ -3,7 +3,6 @@
 import { createContext, useContext, useEffect, useState, useMemo } from 'react'
 import { User, AuthChangeEvent } from '@supabase/supabase-js'
 import { createClient } from '@/lib/supabase'
-import { isEmailAuthorized } from '@/lib/auth'
 
 type AuthContextType = {
   user: User | null
@@ -23,8 +22,6 @@ export function useAuth() {
   return context
 }
 
-
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
@@ -32,6 +29,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   
   // Memoize the Supabase client to prevent multiple instances
   const supabase = useMemo(() => createClient(), [])
+
+  // Function to check authorization
+  const checkAuthorization = async (currentUser: User | null) => {
+    if (!currentUser?.email) {
+      setIsAuthorized(false)
+      return false
+    }
+
+    try {
+      const response = await fetch(`/api/auth/check-email?email=${encodeURIComponent(currentUser.email)}`)
+      const result = await response.json()
+      const authorized = result.authorized === true
+      setIsAuthorized(authorized)
+      return authorized
+    } catch (error) {
+      console.error('Error checking authorization:', error)
+      setIsAuthorized(false)
+      return false
+    }
+  }
 
   useEffect(() => {
     const getSession = async () => {
@@ -47,12 +64,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         
         const currentUser = session?.user ?? null
-        
-        // Check if user is authorized
-        const authorized = currentUser ? isEmailAuthorized(currentUser.email) : false
-        
         setUser(currentUser)
-        setIsAuthorized(authorized)
+        
+        // Check authorization
+        await checkAuthorization(currentUser)
         setLoading(false)
       } catch (error) {
         console.error('Error in getSession:', error)
@@ -68,9 +83,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       async (event, session) => {
         try {
           const currentUser = session?.user ?? null
+          setUser(currentUser)
           
           // Check authorization
-          const authorized = currentUser ? isEmailAuthorized(currentUser.email) : false
+          const authorized = await checkAuthorization(currentUser)
           
           // If user is signed in but not authorized, show message and sign out
           if (currentUser && !authorized) {
@@ -80,8 +96,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return
           }
           
-          setUser(currentUser)
-          setIsAuthorized(authorized)
           setLoading(false)
         } catch (error) {
           console.error('Error in auth state change:', error)
@@ -129,9 +143,5 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isAuthorized,
   }
 
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  )
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

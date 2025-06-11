@@ -1,6 +1,5 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { ALLOWED_EMAILS } from '@/lib/auth'
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({
@@ -70,8 +69,21 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(new URL('/login', request.url))
     }
     
-    // Check if user email is authorized
-    const isAuthorized = user.email && ALLOWED_EMAILS.includes(user.email.toLowerCase())
+    // Check if user email is authorized using database function
+    const { data: isAuthorized, error } = await supabase
+      .rpc('is_email_authorized', { check_email: user.email })
+    
+    if (error) {
+      console.error('Error checking email authorization in middleware:', error)
+      // On error, deny access for security
+      if (request.nextUrl.pathname.startsWith('/api/')) {
+        return NextResponse.json(
+          { error: 'Authorization check failed' },
+          { status: 500 }
+        )
+      }
+      return NextResponse.redirect(new URL('/unauthorized', request.url))
+    }
     
     if (!isAuthorized) {
       console.log('Unauthorized access attempt from:', user.email)
