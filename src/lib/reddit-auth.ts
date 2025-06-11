@@ -16,6 +16,10 @@ export async function getRedditAccessToken(): Promise<string | null> {
     
     if (!clientId || !clientSecret) {
       console.warn('Reddit client credentials not configured, using anonymous requests')
+      console.log('Missing env vars:', { 
+        hasClientId: !!clientId, 
+        hasClientSecret: !!clientSecret 
+      })
       return null
     }
 
@@ -33,7 +37,12 @@ export async function getRedditAccessToken(): Promise<string | null> {
     })
 
     if (!response.ok) {
-      console.error('Failed to get Reddit access token:', response.status)
+      const errorText = await response.text()
+      console.error('Failed to get Reddit access token:', {
+        status: response.status,
+        statusText: response.statusText,
+        error: errorText
+      })
       return null
     }
 

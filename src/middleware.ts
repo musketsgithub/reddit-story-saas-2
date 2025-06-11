@@ -85,7 +85,9 @@ export const config = {
   matcher: [
     '/dashboard/:path*',
     '/api/automated-jobs/:path*',
-    '/api/reddit/:path*',
+    '/api/reddit/subreddits/:path*',
+    '/api/reddit/stories/:path*', 
+    '/api/reddit/story/:path*',
     '/api/jobs/:path*'
   ]
 } 
