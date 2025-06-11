@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/automated-jobs/execute",
+      "schedule": "* * * * *"
+    }
+  ]
+} 
