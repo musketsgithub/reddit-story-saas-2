@@ -13,7 +13,7 @@ export async function GET(request: Request) {
 
     const response = await fetch(redditApiUrl, {
       headers: {
-        'User-Agent': 'reddit-story-saas/1.0' // Replace with your app's user agent
+        'User-Agent': 'reddit-story-saas-v2/1.0 (by /u/reddit-story-saas)'
       }
     })
 

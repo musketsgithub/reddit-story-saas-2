@@ -6,7 +6,7 @@ export async function getPopularSubreddits(): Promise<Subreddit[]> {
   try {
     const response = await fetch('https://www.reddit.com/subreddits/popular.json?limit=25', {
       headers: {
-        'User-Agent': 'RedditVideoCreator/1.0'
+        'User-Agent': 'reddit-story-saas-v2/1.0 (by /u/reddit-story-saas)'
       }
     })
 
@@ -39,7 +39,7 @@ export async function searchSubreddits(query: string): Promise<Subreddit[]> {
   try {
     const response = await fetch(`https://www.reddit.com/subreddits/search.json?q=${encodeURIComponent(query)}&limit=15`, {
       headers: {
-        'User-Agent': 'RedditVideoCreator/1.0'
+        'User-Agent': 'reddit-story-saas-v2/1.0 (by /u/reddit-story-saas)'
       }
     })
 

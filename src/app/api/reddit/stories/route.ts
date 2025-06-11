@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     // Fetch stories for the specified subreddit from Reddit API
     const response = await fetch(`https://www.reddit.com/r/${subreddit}/hot.json?limit=10`, {
       headers: {
-        'User-Agent': 'reddit-story-saas/1.0' // Replace with your app's user agent
+        'User-Agent': 'reddit-story-saas-v2/1.0 (by /u/reddit-story-saas)'
       }
     })
 

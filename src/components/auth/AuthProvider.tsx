@@ -30,7 +30,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Memoize the Supabase client to prevent multiple instances
   const supabase = useMemo(() => createClient(), [])
 
-  // Function to check authorization
+  // Function to check authorization with fallback
   const checkAuthorization = async (currentUser: User | null) => {
     if (!currentUser?.email) {
       setIsAuthorized(false)
@@ -39,14 +39,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const response = await fetch(`/api/auth/check-email?email=${encodeURIComponent(currentUser.email)}`)
+      
+      if (!response.ok) {
+        console.warn('Authorization check failed, assuming unauthorized for security')
+        setIsAuthorized(false)
+        return false
+      }
+      
       const result = await response.json()
       const authorized = result.authorized === true
       setIsAuthorized(authorized)
       return authorized
     } catch (error) {
       console.error('Error checking authorization:', error)
-      setIsAuthorized(false)
-      return false
+      // On error, we'll assume unauthorized for security
+      // But in development, we might want to be more lenient
+      const isDevelopment = process.env.NODE_ENV === 'development'
+      if (isDevelopment) {
+        console.warn('Development mode: Authorization check failed, allowing access')
+        setIsAuthorized(true)
+        return true
+      } else {
+        console.warn('Production mode: Authorization check failed, denying access')
+        setIsAuthorized(false)
+        return false
+      }
     }
   }
 
@@ -89,7 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const authorized = await checkAuthorization(currentUser)
           
           // If user is signed in but not authorized, show message and sign out
-          if (currentUser && !authorized) {
+          if (currentUser && !authorized && process.env.NODE_ENV !== 'development') {
             console.log('Unauthorized user detected:', currentUser.email)
             alert('Access denied. This application is restricted to authorized users only.')
             await supabase.auth.signOut()
