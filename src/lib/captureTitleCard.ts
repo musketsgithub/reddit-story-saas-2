@@ -1,6 +1,7 @@
 import puppeteer from 'puppeteer';
 import chromium from '@sparticuz/chromium';
 import sharp from 'sharp';
+import { getBaseUrl } from './utils';
 
 export interface TitleCardProps {
   username: string;
@@ -12,7 +13,7 @@ export interface TitleCardProps {
   profileColor: string;
   showTrophies: boolean;
   outputPath: string;
-  baseUrl?: string; // Optional, defaults to http://localhost:3000
+  baseUrl?: string; // Optional, defaults to getBaseUrl()
   cornerRadius?: number; // Optional, defaults to 12px to match typical card radius
 }
 
@@ -26,7 +27,7 @@ export async function captureTitleCard({
   profileColor,
   showTrophies,
   outputPath,
-  baseUrl = 'http://localhost:3000',
+  baseUrl = getBaseUrl(),
   cornerRadius = 22,
 }: TitleCardProps) {
   const url = `${baseUrl}/title-card/preview?username=${encodeURIComponent(username)}&postTitle=${encodeURIComponent(postTitle)}&upvotes=${upvotes}&comments=${comments}&cardWidth=${cardWidth}&showProfilePic=${showProfilePic}&profileColor=${encodeURIComponent(profileColor)}&showTrophies=${showTrophies}`;

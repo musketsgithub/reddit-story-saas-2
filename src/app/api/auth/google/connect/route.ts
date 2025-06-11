@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getBaseUrl } from '@/lib/utils'
 
 export async function GET(request: NextRequest) {
   try {
@@ -12,7 +13,7 @@ export async function GET(request: NextRequest) {
 
     // Google OAuth configuration
     const clientId = process.env.GOOGLE_CLIENT_ID
-    const redirectUri = `${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/auth/google/callback`
+    const redirectUri = `${getBaseUrl()}/api/auth/google/callback`
     
     if (!clientId) {
       return NextResponse.json({ error: 'Google OAuth not configured' }, { status: 500 })

@@ -3,6 +3,7 @@ import { createServerClient } from '@/lib/supabase'
 import { filterUnusedPostsForUser, filterUnusedPostsForUserServer, markPostAsUsed, type RedditPostInfo } from '@/lib/usedPosts'
 import { fromZonedTime, toZonedTime, format } from 'date-fns-tz'
 import { captureTitleCard } from '@/lib/captureTitleCard'
+import { getBaseUrl } from '@/lib/utils'
 import path from 'path'
 import fs from 'fs/promises'
 
@@ -710,16 +711,19 @@ async function generateVideoForStory(story: any, job: any, profile: any = null) 
     
     // For automated jobs, generate a title card image using Puppeteer
     const tempPath = path.join('/tmp', `title-card-${Date.now()}.png`);
+    const baseUrl = getBaseUrl();
+    
     await captureTitleCard({
       ...finalTitleCardData,
-      outputPath: tempPath
+      outputPath: tempPath,
+      baseUrl
     });
     const titleCardImageData = await fs.readFile(tempPath);
     formData.append('titleCardImage', new Blob([titleCardImageData]), 'title-card.png');
     await fs.unlink(tempPath);
     
     // Call the existing video generation API
-    const response = await fetch(`${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/video/generate`, {
+    const response = await fetch(`${getBaseUrl()}/api/video/generate`, {
       method: 'POST',
       body: formData
     })
@@ -750,7 +754,7 @@ async function generateTitleCardImage(titleCardSettings: any, story: any) {
     const cardHtml = generateExactTitleCardHTML(titleCardSettings, story)
     
     // Call the render-html endpoint to convert HTML to image
-    const response = await fetch(`${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/api/render-html`, {
+    const response = await fetch(`${getBaseUrl()}/api/render-html`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
