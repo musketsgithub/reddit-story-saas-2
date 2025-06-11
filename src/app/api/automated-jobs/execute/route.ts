@@ -6,6 +6,7 @@ import { fromZonedTime, toZonedTime, format } from 'date-fns-tz'
 import { captureTitleCard } from '@/lib/captureTitleCard'
 import path from 'path'
 import fs from 'fs/promises'
+import { makeAuthenticatedRedditRequest } from '@/lib/reddit-auth'
 
 // GET method for testing in browser
 export async function GET(request: NextRequest) {
@@ -164,12 +165,8 @@ export async function POST(request: NextRequest) {
 
 async function fetchTopStoryFromSubreddit(job: any) {
   try {
-    // Fetch hot posts from Reddit (currently trending)
-    const response = await fetch(`https://www.reddit.com/r/${job.subreddit}/hot.json?limit=25`, {
-      headers: {
-        'User-Agent': 'VideoGenerator/1.0'
-      }
-    })
+    // Use OAuth Reddit API instead of public API
+    const response = await makeAuthenticatedRedditRequest(`https://oauth.reddit.com/r/${job.subreddit}/hot?limit=25`)
 
     if (!response.ok) {
       throw new Error(`Reddit API error: ${response.status}`)
