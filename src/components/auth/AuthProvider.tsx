@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useMemo } from 'react'
 import { User, AuthChangeEvent } from '@supabase/supabase-js'
-import { createClient } from '@/lib/supabase'
+import { createClient } from '@/lib/supabase-browser'
 
 type AuthContextType = {
   user: User | null
@@ -83,9 +83,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const currentUser = session?.user ?? null
         setUser(currentUser)
         
-        // Check authorization only once on initial load
+        // Check authorization for current user
         if (currentUser) {
           await checkAuthorization(currentUser)
+          console.log('Initial session found for:', currentUser.email)
         } else {
           setIsAuthorized(false)
         }
@@ -114,20 +115,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           
           if (event === 'SIGNED_IN' && currentUser) {
-            // Only check authorization on actual sign in, not on every auth change
             const authorized = await checkAuthorization(currentUser)
             
-            // If not authorized, sign out (works in both dev and production)
+            // If not authorized, sign out immediately
             if (!authorized) {
               console.log('Unauthorized user, signing out:', currentUser.email)
               alert('Access denied. This application is restricted to authorized users only.')
               await supabase.auth.signOut()
               return
             }
+            console.log('User authorized:', currentUser.email)
           } else if (currentUser) {
-            // For token refresh and other events, don't re-check authorization
-            // Just keep the current authorization status
-            console.log('Token refresh or other event, keeping current auth status')
+            // For token refresh and other events, just keep current auth status
+            console.log('Token refresh or other event for:', currentUser.email)
           }
           
           setLoading(false)
@@ -147,7 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/dashboard`
+        redirectTo: `${window.location.origin}/auth/callback?next=/dashboard`
       }
     })
   }

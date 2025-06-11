@@ -2,54 +2,17 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function middleware(request: NextRequest) {
+  // Since the matcher only includes protected routes, we know this needs protection
   const pathname = request.nextUrl.pathname
+  console.log('Middleware running on:', pathname)
   
-  // Define public routes that should never be protected
-  const publicRoutes = [
-    '/',
-    '/login',
-    '/signup', 
-    '/unauthorized'
-  ]
-  
-  const publicApiRoutes = [
-    '/api/reddit',
-    '/api/auth/check-email',
-    '/api/auth/google',
-    '/api/render-html',
-    '/api/title-card'
-  ]
-  
-  // Check if this is a public route
-  if (publicRoutes.includes(pathname)) {
-    return NextResponse.next()
-  }
-  
-  // Check if this is a public API route
-  if (publicApiRoutes.some(route => pathname.startsWith(route))) {
-    return NextResponse.next()
-  }
-  
-  // Define protected routes
-  const protectedRoutes = [
-    '/dashboard',
-    '/create',
-    '/videos'
-  ]
-  
-  const protectedApiRoutes = [
-    '/api/video',
-    '/api/automated-jobs',
-    '/api/auth/admin'
-  ]
-  
-  // Check if this route needs protection
-  const needsProtection = protectedRoutes.some(route => pathname.startsWith(route)) ||
-                         protectedApiRoutes.some(route => pathname.startsWith(route))
-  
-  if (!needsProtection) {
-    return NextResponse.next()
-  }
+
+
+  let response = NextResponse.next({
+    request: {
+      headers: request.headers,
+    },
+  })
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -59,25 +22,34 @@ export async function middleware(request: NextRequest) {
         get(name: string) {
           return request.cookies.get(name)?.value
         },
-        set(name: string, value: string, options: any) {
-          // Don't manipulate cookies in middleware
+        set(name: string, value: string, options) {
+          response.cookies.set({ name, value, ...options })
         },
-        remove(name: string, options: any) {
-          // Don't manipulate cookies in middleware
+        remove(name: string, options) {
+          response.cookies.set({ name, value: '', ...options })
         },
       },
     }
   )
 
-  const { data: { user } } = await supabase.auth.getUser()
+  // Debug: Check for Supabase cookies
+  const supabaseCookies = request.cookies.getAll().filter(c => c.name.includes('supabase') || c.name.includes('sb-'))
+  console.log('Supabase cookies found:', supabaseCookies.length)
   
-  // If no user, redirect to login
-  if (!user) {
-    if (protectedApiRoutes.some(route => pathname.startsWith(route))) {
+  const { data: { session }, error } = await supabase.auth.getSession()
+  
+  // If no session or user, redirect to login
+  if (error || !session?.user) {
+    console.log('Session error or no user:', error?.message || 'No session')
+    if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
     }
-    return NextResponse.redirect(new URL('/login', request.url))
+    console.log('No user, redirecting to login')
+    const loginUrl = new URL('/login', request.url)
+    return NextResponse.redirect(loginUrl)
   }
+  
+  const user = session.user
   
   // Check authorization
   try {
@@ -87,37 +59,33 @@ export async function middleware(request: NextRequest) {
     if (!isAuthorized) {
       console.log('Unauthorized access attempt from:', user.email)
       
-      if (protectedApiRoutes.some(route => pathname.startsWith(route))) {
+      if (pathname.startsWith('/api/')) {
         return NextResponse.json({ error: 'Access denied' }, { status: 403 })
       }
       
-      return NextResponse.redirect(new URL('/unauthorized', request.url))
+      const unauthorizedUrl = new URL('/unauthorized', request.url)
+      return NextResponse.redirect(unauthorizedUrl)
     }
+    
+    console.log('User authorized:', user.email)
   } catch (error) {
     console.error('Auth check failed:', error)
     
-    if (protectedApiRoutes.some(route => pathname.startsWith(route))) {
+    if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Authorization failed' }, { status: 500 })
     }
-    return NextResponse.redirect(new URL('/unauthorized', request.url))
+    const unauthorizedUrl = new URL('/unauthorized', request.url)
+    return NextResponse.redirect(unauthorizedUrl)
   }
 
-  return NextResponse.next()
+  return response
 }
 
 export const config = {
   matcher: [
-    /*
-     * Match all request paths except for the ones starting with:
-     * - api/reddit (Reddit API routes - public)
-     * - api/auth/check-email (Email check - public)  
-     * - api/auth/google (Google OAuth - public)
-     * - api/render-html (Rendering utility - public)
-     * - api/title-card (Title card utility - public)
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     */
-    '/((?!api/reddit|api/auth/check-email|api/auth/google|api/render-html|api/title-card|_next/static|_next/image|favicon.ico).*)',
-  ],
+    '/dashboard/:path*',
+    '/api/automated-jobs/:path*',
+    '/api/reddit/:path*',
+    '/api/jobs/:path*'
+  ]
 } 
