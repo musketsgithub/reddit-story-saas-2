@@ -83,8 +83,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const currentUser = session?.user ?? null
         setUser(currentUser)
         
-        // Check authorization
-        await checkAuthorization(currentUser)
+        // Check authorization only once on initial load
+        if (currentUser) {
+          await checkAuthorization(currentUser)
+        } else {
+          setIsAuthorized(false)
+        }
         setLoading(false)
       } catch (error) {
         console.error('Error in getSession:', error)
@@ -98,19 +102,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (event, session) => {
+        console.log('Auth state change:', event)
         try {
           const currentUser = session?.user ?? null
           setUser(currentUser)
           
-          // Check authorization
-          const authorized = await checkAuthorization(currentUser)
-          
-          // If user is signed in but not authorized, show message and sign out
-          if (currentUser && !authorized && process.env.NODE_ENV !== 'development') {
-            console.log('Unauthorized user detected:', currentUser.email)
-            alert('Access denied. This application is restricted to authorized users only.')
-            await supabase.auth.signOut()
+          if (event === 'SIGNED_OUT') {
+            setIsAuthorized(false)
+            setLoading(false)
             return
+          }
+          
+          if (event === 'SIGNED_IN' && currentUser) {
+            // Only check authorization on actual sign in, not on every auth change
+            const authorized = await checkAuthorization(currentUser)
+            
+            // If not authorized, sign out (works in both dev and production)
+            if (!authorized) {
+              console.log('Unauthorized user, signing out:', currentUser.email)
+              alert('Access denied. This application is restricted to authorized users only.')
+              await supabase.auth.signOut()
+              return
+            }
+          } else if (currentUser) {
+            // For token refresh and other events, don't re-check authorization
+            // Just keep the current authorization status
+            console.log('Token refresh or other event, keeping current auth status')
           }
           
           setLoading(false)
