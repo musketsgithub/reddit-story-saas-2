@@ -103,6 +103,24 @@ export default function CreateAutomatedJobPage() {
   const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
   const [googleDriveConnecting, setGoogleDriveConnecting] = useState(false)
 
+  // Load currentStep from localStorage on mount
+  useEffect(() => {
+    const savedStep = localStorage.getItem('createJobCurrentStep')
+    if (savedStep) {
+      setCurrentStep(parseInt(savedStep))
+    }
+  }, [])
+
+  // Save currentStep to localStorage when it changes
+  useEffect(() => {
+    localStorage.setItem('createJobCurrentStep', currentStep.toString())
+  }, [currentStep])
+
+  // Clear localStorage when job is successfully created
+  const clearSavedProgress = () => {
+    localStorage.removeItem('createJobCurrentStep')
+  }
+
   useEffect(() => {
     if (!loading && !user) {
       router.push('/login')
@@ -373,6 +391,7 @@ export default function CreateAutomatedJobPage() {
       })
 
       if (response.ok) {
+        clearSavedProgress() // Clear saved step progress
         router.push('/dashboard/automated-jobs')
       } else {
         const error = await response.json()
