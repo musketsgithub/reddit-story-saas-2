@@ -84,10 +84,9 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     '/dashboard/:path*',
-    '/api/automated-jobs/:path*',
-    '/api/reddit/subreddits/:path*',
-    '/api/reddit/stories/:path*', 
-    '/api/reddit/story/:path*',
+    // Exclude /api/automated-jobs/execute from middleware
+    '/api/automated-jobs/(?!execute$).*',
+    '/api/reddit/:path*',
     '/api/jobs/:path*'
   ]
 } 
