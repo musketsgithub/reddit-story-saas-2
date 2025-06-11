@@ -1,4 +1,5 @@
 import puppeteer from 'puppeteer';
+import chromium from '@sparticuz/chromium';
 import sharp from 'sharp';
 
 export interface TitleCardProps {
@@ -31,10 +32,29 @@ export async function captureTitleCard({
   const url = `${baseUrl}/title-card/preview?username=${encodeURIComponent(username)}&postTitle=${encodeURIComponent(postTitle)}&upvotes=${upvotes}&comments=${comments}&cardWidth=${cardWidth}&showProfilePic=${showProfilePic}&profileColor=${encodeURIComponent(profileColor)}&showTrophies=${showTrophies}`;
   
   console.log('Launching browser for title card capture...');
-  const browser = await puppeteer.launch({ 
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox']
-  });
+  
+  // Configure Puppeteer for Vercel with @sparticuz/chromium
+  const browserOptions: any = {
+    headless: chromium.headless,
+    args: [
+      ...chromium.args,
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-accelerated-2d-canvas',
+      '--no-first-run',
+      '--no-zygote',
+      '--single-process',
+      '--disable-gpu'
+    ]
+  };
+
+  // Use chromium executable in production (Vercel)
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    browserOptions.executablePath = await chromium.executablePath();
+  }
+
+  const browser = await puppeteer.launch(browserOptions);
   
   const page = await browser.newPage();
   

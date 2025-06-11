@@ -4,5 +4,23 @@
       "path": "/api/automated-jobs/execute",
       "schedule": "* * * * *"
     }
-  ]
+  ],
+  "functions": {
+    "src/app/api/automated-jobs/route.ts": {
+      "maxDuration": 300,
+      "memory": 1024
+    },
+    "src/app/api/automated-jobs/execute/route.ts": {
+      "maxDuration": 300,
+      "memory": 1024
+    },
+    "src/app/api/render-html/route.ts": {
+      "maxDuration": 60,
+      "memory": 1024
+    },
+    "src/app/api/video/generate/route.ts": {
+      "maxDuration": 300,
+      "memory": 1024
+    }
+  }
 } 

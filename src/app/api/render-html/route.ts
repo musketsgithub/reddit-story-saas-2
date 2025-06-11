@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import puppeteer from 'puppeteer';
+import chromium from '@sparticuz/chromium';
 import { v4 as uuid } from 'uuid';
 import { promises as fs } from 'fs';
 import path from 'path';
@@ -52,10 +53,28 @@ export async function POST(request: NextRequest) {
     try {
       console.log('Launching browser...');
       // Launch browser
-      browser = await puppeteer.launch({
-        headless: true, // Use true instead of 'new' for better compatibility
-        args: ['--no-sandbox', '--disable-setuid-sandbox']
-      });
+      // Configure Puppeteer for Vercel with @sparticuz/chromium
+      const browserOptions: any = {
+        headless: chromium.headless, // Use chromium.headless instead of true
+        args: [
+          ...chromium.args,
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage',
+          '--disable-accelerated-2d-canvas',
+          '--no-first-run',
+          '--no-zygote',
+          '--single-process',
+          '--disable-gpu'
+        ]
+      };
+
+      // Use chromium executable in production (Vercel)
+      if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+        browserOptions.executablePath = await chromium.executablePath();
+      }
+
+      browser = await puppeteer.launch(browserOptions);
       console.log('Browser launched');
       
       const page = await browser.newPage();

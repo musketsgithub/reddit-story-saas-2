@@ -6,9 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "postinstall": "npx puppeteer browsers install chrome || echo 'Chrome installation failed, continuing...'"
   },
   "dependencies": {
+    "@sparticuz/chromium": "^133.0.0",
     "@supabase/ssr": "^0.6.1",
     "@supabase/supabase-js": "^2.49.9",
     "date-fns-tz": "^3.2.0",
