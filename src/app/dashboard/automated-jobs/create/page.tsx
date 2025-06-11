@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/components/auth/AuthProvider'
 import { VoiceSelector } from '@/components/voice/VoiceSelector'
-import { ArrowLeft, ArrowRight, Save, Search, CheckCircle, Music, Video, Mic, Play, Pause, ArrowUp, MessageCircle, Share } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Save, Search, CheckCircle, Music, Video, Mic, Play, Pause } from 'lucide-react'
 import { SubredditCard } from '@/components/reddit/SubredditCard'
 import RedditTitleCardCustomizer from '@/components/reddit/RedditTitleCard'
 import { AVAILABLE_AUDIO_OPTIONS, AVAILABLE_VIDEO_OPTIONS, AudioOption, VideoOption } from '@/constants/videoOptions'
@@ -37,7 +37,7 @@ export default function CreateAutomatedJobPage() {
   // Form state
   const [currentStep, setCurrentStep] = useState(1)
   const [jobName, setJobName] = useState('')
-  const [subreddit, setSubreddit] = useState('')
+  // const [subreddit, setSubreddit] = useState('')
   
   // Frequency settings
   const [frequencyType, setFrequencyType] = useState<'daily' | 'weekly'>('daily')
@@ -856,13 +856,6 @@ export default function CreateAutomatedJobPage() {
                     <p className="text-xs text-gray-500">
                       You'll be redirected to Google to grant permission. We only request access to create and manage files.
                     </p>
-                    {/* Debug button - remove after testing */}
-                    <button
-                      onClick={checkGoogleDriveStatus}
-                      className="mt-2 text-xs text-blue-600 underline"
-                    >
-                      🔄 Refresh Status (Debug)
-                    </button>
                   </div>
                 )}
               </div>

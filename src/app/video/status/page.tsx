@@ -2,8 +2,9 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { Suspense } from 'react';
 
-export default function VideoStatusPage() {
+function VideoStatusContent() {
   const searchParams = useSearchParams();
   const jobId = searchParams.get('jobId');
 
@@ -36,9 +37,21 @@ export default function VideoStatusPage() {
           {/*     <p>Progress: {jobStatus.progress}%</p> */}
           {/*   </div> */}
           {/* )} */}
-          <p className="text-gray-600 mt-4">Your video is being generated in the background. You can check its status later on this page or the "My Videos" page.</p>
+          <p className="text-gray-600 mt-4">Your video is being generated in the background. You can check its status later on this page or the &quot;My Videos&quot; page.</p>
         </div>
       )}
     </div>
+  );
+}
+
+export default function VideoStatusPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen bg-gray-50 p-8">
+        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-500 mx-auto"></div>
+      </div>
+    }>
+      <VideoStatusContent />
+    </Suspense>
   );
 } 

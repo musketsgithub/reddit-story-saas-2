@@ -151,35 +151,7 @@ export default function AutomatedJobsPage() {
     }
   }
 
-  const debugGenerateVideo = async (jobId: string, jobName: string) => {
-    if (!confirm(`🔧 DEBUG: Generate a video now for job "${jobName}"?\n\nThis will trigger the automated video generation and show debug logs in your console.`)) {
-      return
-    }
 
-    alert('📺 Starting debug video generation...\n\nCheck your Node.js console for:\n- "=== FORM DATA DEBUG ==="\n- Form field logs\n- Any error messages')
-
-    try {
-      const response = await fetch(`/api/automated-jobs/execute?debug=true&jobId=${jobId}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer debug`
-        }
-      })
-
-      if (response.ok) {
-        const result = await response.json()
-        alert(`✅ Debug generation completed!\n\nResult: ${JSON.stringify(result, null, 2)}\n\nCheck console for detailed logs.`)
-        fetchJobs() // Refresh to see new execution
-      } else {
-        const error = await response.json()
-        alert(`❌ Error: ${error.error}`)
-      }
-    } catch (error) {
-      console.error('Error in debug generation:', error)
-      alert(`❌ Failed to start debug generation: ${error}`)
-    }
-  }
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -325,13 +297,6 @@ export default function AutomatedJobsPage() {
                   
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => debugGenerateVideo(job.id, job.name)}
-                      className="p-2 text-purple-600 hover:bg-purple-50 rounded-lg transition-colors"
-                      title="🔧 Debug: Generate Video Now"
-                    >
-                      🔧
-                    </button>
-                    <button
                       onClick={() => toggleJobEnabled(job.id, !job.enabled)}
                       className={`p-2 rounded-lg transition-colors ${
                         job.enabled 
@@ -342,8 +307,6 @@ export default function AutomatedJobsPage() {
                     >
                       {job.enabled ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
                     </button>
-                    
-
                     
                     <button
                       onClick={() => deleteJob(job.id)}

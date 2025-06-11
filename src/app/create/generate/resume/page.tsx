@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, CheckCircle, Clock, AlertCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle, AlertCircle } from 'lucide-react';
+import { Suspense } from 'react';
 
 interface VideoJob {
   jobId: string;
@@ -11,7 +12,7 @@ interface VideoJob {
   createdAt: string;
 }
 
-export default function ResumeGenerationPage() {
+function ResumeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const jobId = searchParams.get('jobId');
@@ -186,7 +187,7 @@ export default function ResumeGenerationPage() {
                 Video Still Generating
               </h2>
               <p className="text-lg text-gray-600 mb-8">
-                "{job.storyTitle}" is still being processed
+                &quot;{job.storyTitle}&quot; is still being processed
               </p>
 
               <div className="bg-white rounded-lg p-6 shadow-sm border max-w-md mx-auto">
@@ -217,7 +218,7 @@ export default function ResumeGenerationPage() {
                 Video Completed!
               </h2>
               <p className="text-lg text-gray-600 mb-8">
-                "{job.storyTitle}" has been successfully generated
+                &quot;{job.storyTitle}&quot; has been successfully generated
               </p>
 
               <div className="flex flex-col sm:flex-row gap-4 justify-center">
@@ -243,7 +244,7 @@ export default function ResumeGenerationPage() {
                 Generation Failed
               </h2>
               <p className="text-lg text-gray-600 mb-8">
-                "{job.storyTitle}" could not be generated
+                &quot;{job.storyTitle}&quot; could not be generated
               </p>
 
               <div className="flex flex-col sm:flex-row gap-4 justify-center">
@@ -262,5 +263,17 @@ export default function ResumeGenerationPage() {
         </div>
       </main>
     </div>
+  );
+}
+
+export default function ResumeGenerationPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-500"></div>
+      </div>
+    }>
+      <ResumeContent />
+    </Suspense>
   );
 } 
