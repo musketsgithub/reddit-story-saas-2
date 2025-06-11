@@ -21,6 +21,11 @@ export interface TitleCardProps {
 function generateTitleCardHTML(props: Omit<TitleCardProps, 'outputPath' | 'baseUrl' | 'cornerRadius'>) {
   const { username, postTitle, upvotes, comments, cardWidth, showProfilePic, profileColor, showTrophies } = props;
   
+  // Use the base URL to access public files properly
+  const baseUrl = getBaseUrl();
+  const profilePicUrl = `${baseUrl}/reddit_avatar.png`;
+  const trophyImageUrl = `${baseUrl}/reddit_trophies.png`;
+  
   return `
     <!DOCTYPE html>
     <html lang="en">
@@ -71,7 +76,7 @@ function generateTitleCardHTML(props: Omit<TitleCardProps, 'outputPath' | 'baseU
                     style="background-color: ${profileColor};"
                   >
                     <img 
-                      src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAACXBIWXMAAAsTAAALEwEAmpwYAAADaklEQVR4nO2Yz2tTQRTFa2q1trXWVm1t1dZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1trbtfEh9Q+QD/PgwWQy7817985Mki4uhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBC/FeSDUjbIK1HLKNdyJqRdSCqEesrZG3Iepb1CbINZhvWZtZR7E0pJSSJdZu1LusbZKvWb9g/QLaFbIvZBrUN6zjrKPamlBKSxLrNWpf1DbJV6zfsHyDbQrbFbIPajnWcdRR7U0oJSWLdZq3L+gbZqvUb9g+QbSHbYrZBbcc6zjqKvSmlhCSxbrPWZX2DbNX6DfsHyLaQbTHboLZjHWcdxd6UUkKSWLdZ67K+QbZq/Yb9A2RbyLaYbVDbsY6zjmJvSikhSazbrHVZ3yBbtX7D/gGyLWRbzDao7VjHWUexN6WUkCTWbda6rG+QrVq/Yf8A2RayLWYb1Has46yj2JtSSpeSDUjbkLUjakelFFXlAZnIv+L2R/7f8JVCPsSdlA0omlC+QZxpVU5mS9aWzDZYb8jvKPeglC1Zi7KFpkHmGsQ7lPUMZb/Q1ibZzqWWEpLE8g21hfx29w8Ct1q/KGUryy6y+/w+7/f5fd7P83q9nu93tGwt0w/lBCexPFu/q1K8nQ9C9xuy/VBKNXKmbY/Zt7NveJ/Q3mBrN8x+0D1QjusSdyEtK+QkKxYgOVtAz+gBHiQcW2wQK6Wtj6u3Ie3pxM1Ie0LrVtNXsw/kQjmcJJYvdTqb5Q2w/QFMK7IaZaOSbLI1RW6W2jN8B4qKlONT6yxE/kcpZ6rGXch6EhVrQNpNmfO9dJQ6+9Q6O2+b85R1BXuz9vSBL3+lT7jYBpbYN9oWi7EJFttLr3Pds15t9ZFGKUdc3IMSJhLJcGzxU9xm31+T7Kdwb9a+Q8ELfzOe8T6hv7fbX8Y3kN9h/d+S71EucRcJSb0kvT3WTEoaJ6+3m6z7lG1KQeLeHq93V7/fv+4L9KZZdyDVFiK7y7oH2afUOst6W6lj1rvgJ8QQJ3ehlDIlaY/ZwJvJKjv31LJLKb/qQfTnfY+6GaGUQwlZOH6H4lOJW5Cb5dg6+95PJoQQQgghhBBCCCGEEEIIIYQQQgih/+R0IvTc4+AzaHgtAAAAAElFTkSuQmCC" 
+                      src="${profilePicUrl}" 
                       alt="Profile Avatar"
                       class="w-full h-full object-cover"
                     />
@@ -82,7 +87,7 @@ function generateTitleCardHTML(props: Omit<TitleCardProps, 'outputPath' | 'baseU
                   ${showTrophies ? `
                     <div class="flex items-center gap-2 mt-1">
                       <img 
-                        src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAAAYCAYAAAAzGxAiAAAACXBIWXMAAAsTAAALEwEAmpwYAAADaklEQVR4nO2Yz2tTQRTFa2q1trXWVm1t1dZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1tZaW2uttbXW1trbtfEh9Q+QD/PgwWQy7817985Mki4uhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQQgghhBBC/FeSDUjbIK1HLKNdyJqRdSCqEesrZG3Iepb1CbINZhvWZtZR7E0pJSSJdZu1LusbZKvWb9g/QLaFbIvZBrUN6zjrKPamlBKSxLrNWpf1DbJV6zfsHyDbQrbFbIPajnWcdRR7U0oJSWLdZq3L+gbZqvUb9g+QbSHbYrZBbcc6zjqKvSmlhCSxbrPWZX2DbNX6DfsHyLaQbTHboLZjHWcdxd6UUkKSWLdZ67K+QbZq/Yb9A2RbyLaYbVDbsY6zjmJvSikhSazbrHVZ3yBbtX7D/gGyLWRbzDao7VjHWUexN6WUkCTWbda6rG+QrVq/Yf8A2RayLWYb1Has46yj2JtSSpeSDUjbkLUjakelFFXlAZnIv+L2R/7f8JVCPsSdlA0omlC+QZxpVU5mS9aWzDZYb8jvKPeglC1Zi7KFpkHmGsQ7lPUMZb/Q1ibZzqWWEpLE8g21hfx29w8Ct1q/KGUryy6y+/w+7/f5fd7P83q9nu93tGwt0w/lBCexPFu/q1K8nQ9C9xuy/VBKNXKmbY/Zt7NveJ/Q3mBrN8x+0D1QjusSdyEtK+QkKxYgOVtAz+gBHiQcW2wQK6Wtj6u3Ie3pxM1Ie0LrVtNXsw/kQjmcJJYvdTqb5Q2w/QFMK7IaZaOSbLI1RW6W2jN8B4qKlONT6yxE/kcpZ6rGXch6EhVrQNpNmfO9dJQ6+9Q6O2+b85R1BXuz9vSBL3+lT7jYBpbYN9oWi7EJFttLr3Pds15t9ZFGKUdc3IMSJhLJcGzxU9xm31+T7Kdwb9a+Q8ELfzOe8T6hv7fbX8Y3kN9h/d+S71EucRcJSb0kvT3WTEoaJ6+3m6z7lG1KQeLeHq93V7/fv+4L9KZZdyDVFiK7y7oH2afUOst6W6lj1rvgJ8QQJ3ehlDIlaY/ZwJvJKjv31LJLKb/qQfTnfY+6GaGUQwlZOH6H4lOJW5Cb5dg6+95PJoQQQgghhBBCCCGEEEIIIYQQQgih/+R0IvTc4+AzaHgtAAAAAElFTkSuQmCC" 
+                        src="${trophyImageUrl}" 
                         alt="Reddit Trophies" 
                         class="h-6 object-contain"
                       />
