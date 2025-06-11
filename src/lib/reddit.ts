@@ -6,7 +6,11 @@ export async function getPopularSubreddits(): Promise<Subreddit[]> {
   try {
     const response = await fetch('https://www.reddit.com/subreddits/popular.json?limit=25', {
       headers: {
-        'User-Agent': 'reddit-story-saas-v2/1.0 (by /u/reddit-story-saas)'
+        'User-Agent': 'web:reddit-story-saas:v2.0.0 (by /u/reddit-story-saas)',
+        'Accept': 'application/json',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache'
       }
     })
 
@@ -39,7 +43,11 @@ export async function searchSubreddits(query: string): Promise<Subreddit[]> {
   try {
     const response = await fetch(`https://www.reddit.com/subreddits/search.json?q=${encodeURIComponent(query)}&limit=15`, {
       headers: {
-        'User-Agent': 'reddit-story-saas-v2/1.0 (by /u/reddit-story-saas)'
+        'User-Agent': 'web:reddit-story-saas:v2.0.0 (by /u/reddit-story-saas)',
+        'Accept': 'application/json',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache'
       }
     })
 
