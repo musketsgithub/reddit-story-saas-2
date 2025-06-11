@@ -65,6 +65,7 @@ export default function AutomatedJobsPage() {
   const router = useRouter()
   const [jobs, setJobs] = useState<AutomatedJob[]>([])
   const [loadingJobs, setLoadingJobs] = useState(true)
+  const [runningJobs, setRunningJobs] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     if (!loading && !user) {
@@ -151,7 +152,48 @@ export default function AutomatedJobsPage() {
     }
   }
 
+  const runJobNow = async (jobId: string) => {
+    if (!user?.id) {
+      alert('User not authenticated')
+      return
+    }
 
+    // Add job to running set
+    setRunningJobs(prev => new Set(prev).add(jobId))
+
+    try {
+      const response = await fetch('/api/automated-jobs/execute', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${process.env.NEXT_PUBLIC_CRON_SECRET || 'manual-trigger'}`
+        },
+        body: JSON.stringify({
+          jobId: jobId,
+          manualTrigger: true
+        })
+      })
+
+      if (response.ok) {
+        const result = await response.json()
+        alert(`Job execution started! ${result.message || ''}`)
+        fetchJobs() // Refresh to show updated execution status
+      } else {
+        const error = await response.json()
+        alert(`Error running job: ${error.error}`)
+      }
+    } catch (error) {
+      console.error('Error running job:', error)
+      alert('Failed to run job')
+    } finally {
+      // Remove job from running set
+      setRunningJobs(prev => {
+        const newSet = new Set(prev)
+        newSet.delete(jobId)
+        return newSet
+      })
+    }
+  }
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -306,6 +348,19 @@ export default function AutomatedJobsPage() {
                       title={job.enabled ? 'Pause Job' : 'Resume Job'}
                     >
                       {job.enabled ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+                    </button>
+                    
+                    <button
+                      onClick={() => runJobNow(job.id)}
+                      disabled={runningJobs.has(job.id)}
+                      className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      title="Run Now"
+                    >
+                      {runningJobs.has(job.id) ? (
+                        <Clock className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <Play className="w-5 h-5" />
+                      )}
                     </button>
                     
                     <button

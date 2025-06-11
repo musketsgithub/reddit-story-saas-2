@@ -16,151 +16,169 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const supabase = createServerClient()
-    
-    // This endpoint should be called by a cron job or scheduled task
-    // For security, you might want to add an API key check here
+    // Check for CRON_SECRET for security
     const authHeader = request.headers.get('authorization')
     const cronSecret = process.env.CRON_SECRET
     
-    if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+    if (cronSecret && (!authHeader || !authHeader.startsWith('Bearer ') || authHeader.slice(7) !== cronSecret)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    // Find jobs that are due to run
+    const supabase = createServerClient()
+    
+    // Check if this is a manual trigger for a specific job
+    const body = await request.json().catch(() => ({}))
+    const { jobId, manualTrigger } = body
+
+    if (manualTrigger && jobId) {
+      // Manual execution of a specific job
+      console.log(`Manual execution triggered for job: ${jobId}`)
+      
+      // Fetch the specific job
+      const { data: job, error: jobError } = await supabase
+        .from('automated_jobs')
+        .select('*')
+        .eq('id', jobId)
+        .single()
+
+      if (jobError || !job) {
+        console.error('Job not found:', jobError)
+        return NextResponse.json({ error: 'Job not found' }, { status: 404 })
+      }
+
+      if (!job.enabled) {
+        return NextResponse.json({ error: 'Job is disabled' }, { status: 400 })
+      }
+
+      // Execute the single job
+      await executeJob(job, supabase)
+      
+      return NextResponse.json({ 
+        message: `Job "${job.name}" executed successfully`,
+        jobId: job.id 
+      })
+    }
+
+    // Original cron execution logic for all jobs
+    console.log('Cron execution: Fetching jobs due for execution...')
+    
+    // Fetch jobs that are due for execution
     const now = new Date().toISOString()
-    const { data: dueJobs, error: fetchError } = await supabase
+    const { data: jobs, error } = await supabase
       .from('automated_jobs')
       .select('*')
       .eq('enabled', true)
       .lte('next_run_at', now)
-      .limit(10) // Limit to prevent overload
 
-    if (fetchError) {
-      console.error('Error fetching due jobs:', fetchError)
-      return NextResponse.json({ error: 'Failed to fetch due jobs' }, { status: 500 })
+    if (error) {
+      console.error('Error fetching jobs:', error)
+      return NextResponse.json({ error: 'Failed to fetch jobs' }, { status: 500 })
     }
 
-    const results = []
+    console.log(`Found ${jobs?.length || 0} jobs due for execution`)
 
-    for (const job of dueJobs) {
-      try {
-        console.log(`Processing job: ${job.name} for subreddit: ${job.subreddit}`)
-        
-        // Create job execution record
-        const { data: execution, error: execError } = await supabase
-          .from('job_executions')
-          .insert({
-            job_id: job.id,
-            status: 'running'
-          })
-          .select()
-          .single()
-
-        if (execError) {
-          console.error('Error creating job execution:', execError)
-          continue
-        }
-
-        // Fetch top story from Reddit
-        const story = await fetchTopStoryFromSubreddit(job)
-        
-        if (!story) {
-          await supabase
-            .from('job_executions')
-            .update({
-              status: 'failed',
-              error_message: 'No suitable story found',
-              completed_at: new Date().toISOString()
-            })
-            .eq('id', execution.id)
-
-          // Update next run time
-          await updateJobNextRunTime(supabase, job)
-          continue
-        }
-
-        // Generate video with the story
-        const videoResult = await generateVideoForStory(story, job)
-        
-        if (videoResult.success) {
-          await supabase
-            .from('job_executions')
-            .update({
-              status: 'completed',
-              reddit_story_id: story.id,
-              reddit_story_title: story.title,
-              video_id: videoResult.videoId,
-              completed_at: new Date().toISOString()
-            })
-            .eq('id', execution.id)
-
-          // Mark the Reddit post as used
-          await markPostAsUsed(
-            {
-              id: story.id,
-              title: story.title,
-              permalink: (story as any).permalink,
-              author: story.author,
-              score: story.score,
-              virality_score: (story as any).virality_score,
-              subreddit: story.subreddit
-            },
-            job.user_id,
-            videoResult.videoId,
-            'automated'
-          )
-
-          results.push({
-            jobId: job.id,
-            jobName: job.name,
-            status: 'completed',
-            storyTitle: story.title,
-            videoId: videoResult.videoId
-          })
-        } else {
-          await supabase
-            .from('job_executions')
-            .update({
-              status: 'failed',
-              error_message: videoResult.error,
-              reddit_story_id: story.id,
-              reddit_story_title: story.title,
-              completed_at: new Date().toISOString()
-            })
-            .eq('id', execution.id)
-
-          results.push({
-            jobId: job.id,
-            jobName: job.name,
-            status: 'failed',
-            error: videoResult.error
-          })
-        }
-
-        // Update job's last run and next run time
-        await updateJobNextRunTime(supabase, job)
-
-      } catch (error) {
-        console.error(`Error processing job ${job.id}:`, error)
-        results.push({
-          jobId: job.id,
-          jobName: job.name,
-          status: 'failed',
-          error: error instanceof Error ? error.message : 'Unknown error'
-        })
-      }
+    if (!jobs || jobs.length === 0) {
+      return NextResponse.json({ message: 'No jobs due for execution' })
     }
 
-    return NextResponse.json({
-      message: `Processed ${dueJobs.length} jobs`,
-      results
+    // Execute each job
+    for (const job of jobs) {
+      await executeJob(job, supabase)
+    }
+
+    return NextResponse.json({ 
+      message: `Executed ${jobs.length} job(s)`,
+      executedJobs: jobs.length 
     })
 
   } catch (error) {
-    console.error('Error in job execution:', error)
+    console.error('Error in automated jobs execution:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
+}
+
+async function executeJob(job: any, supabase: any) {
+  console.log(`Processing job: ${job.name} for subreddit: ${job.subreddit}`)
+  
+  // Create job execution record
+  const { data: execution, error: execError } = await supabase
+    .from('job_executions')
+    .insert({
+      job_id: job.id,
+      status: 'running'
+    })
+    .select()
+    .single()
+
+  if (execError) {
+    console.error('Error creating job execution:', execError)
+    return
+  }
+
+  // Fetch top story from Reddit
+  const story = await fetchTopStoryFromSubreddit(job)
+  
+  if (!story) {
+    await supabase
+      .from('job_executions')
+      .update({
+        status: 'failed',
+        error_message: 'No suitable story found',
+        completed_at: new Date().toISOString()
+      })
+      .eq('id', execution.id)
+
+    // Update next run time
+    await updateJobNextRunTime(supabase, job)
+    return
+  }
+
+  // Generate video with the story
+  const videoResult = await generateVideoForStory(story, job)
+  
+  if (videoResult.success) {
+    await supabase
+      .from('job_executions')
+      .update({
+        status: 'completed',
+        reddit_story_id: story.id,
+        reddit_story_title: story.title,
+        video_id: videoResult.videoId,
+        completed_at: new Date().toISOString()
+      })
+      .eq('id', execution.id)
+
+    // Mark the Reddit post as used
+    await markPostAsUsed(
+      {
+        id: story.id,
+        title: story.title,
+        permalink: (story as any).permalink,
+        author: story.author,
+        score: story.score,
+        virality_score: (story as any).virality_score,
+        subreddit: story.subreddit
+      },
+      job.user_id,
+      videoResult.videoId,
+      'automated'
+    )
+
+  } else {
+    await supabase
+      .from('job_executions')
+      .update({
+        status: 'failed',
+        error_message: videoResult.error,
+        reddit_story_id: story.id,
+        reddit_story_title: story.title,
+        completed_at: new Date().toISOString()
+      })
+      .eq('id', execution.id)
+  }
+
+  // Update job's last run and next run time
+  await updateJobNextRunTime(supabase, job)
 }
 
 async function fetchTopStoryFromSubreddit(job: any) {
