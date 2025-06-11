@@ -39,6 +39,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid state parameter' }, { status: 400 })
     }
 
+    // Convert relative URL to absolute URL
+    const baseUrl = new URL(request.url).origin
+    const absoluteRedirectUrl = redirectUrl.startsWith('http') 
+      ? redirectUrl 
+      : `${baseUrl}${redirectUrl.startsWith('/') ? redirectUrl : '/' + redirectUrl}`
+
     // Exchange authorization code for tokens
     const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
@@ -133,7 +139,7 @@ export async function GET(request: NextRequest) {
     console.log(`Successfully stored Google Drive tokens for user ${userId}`)
 
     // Redirect back to the original page instead of showing success page
-    return NextResponse.redirect(redirectUrl, 302)
+    return NextResponse.redirect(absoluteRedirectUrl, 302)
 
   } catch (error) {
     console.error('Error in Google OAuth callback:', error)
