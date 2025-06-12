@@ -29,6 +29,7 @@ export default function DashboardPage() {
   const router = useRouter()
   const [videoJobs, setVideoJobs] = useState<VideoJob[]>([])
   const [isLoadingVideos, setIsLoadingVideos] = useState(true)
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!loading && !user) {
@@ -127,6 +128,17 @@ export default function DashboardPage() {
   const completedJobs = videoJobs.filter(job => 
     !['queued', 'processing', 'rendering'].includes(job.status)
   )
+
+  const retryJob = async (jobId: string) => {
+    setRetryingJobId(jobId)
+    await fetch('/api/automated-jobs/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId, manualTrigger: true }),
+    })
+    setRetryingJobId(null)
+    fetchUserVideos()
+  }
 
   if (loading) {
     return (
@@ -289,8 +301,12 @@ export default function DashboardPage() {
                             </>
                           )}
                           {job.status === 'failed' && (
-                            <button className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors">
-                              Retry
+                            <button
+                              onClick={() => retryJob(job.jobId)}
+                              className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                              disabled={retryingJobId === job.jobId}
+                            >
+                              {retryingJobId === job.jobId ? 'Retrying...' : 'Retry'}
                             </button>
                           )}
                           <button

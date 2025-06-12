@@ -66,6 +66,7 @@ export default function AutomatedJobsPage() {
   const [jobs, setJobs] = useState<AutomatedJob[]>([])
   const [loadingJobs, setLoadingJobs] = useState(true)
   const [runningJobs, setRunningJobs] = useState<Set<string>>(new Set())
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!loading && !user) {
@@ -193,6 +194,17 @@ export default function AutomatedJobsPage() {
         return newSet
       })
     }
+  }
+
+  const retryJob = async (jobId: string) => {
+    setRetryingJobId(jobId)
+    await fetch('/api/automated-jobs/execute', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId, manualTrigger: true }),
+    })
+    setRetryingJobId(null)
+    fetchJobs()
   }
 
   const getStatusColor = (status: string) => {
@@ -370,6 +382,16 @@ export default function AutomatedJobsPage() {
                     >
                       <Trash2 className="w-5 h-5" />
                     </button>
+
+                    {job.status === 'failed' && (
+                      <button
+                        onClick={() => retryJob(job.id)}
+                        className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                        disabled={retryingJobId === job.id}
+                      >
+                        {retryingJobId === job.id ? 'Retrying...' : 'Retry'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
