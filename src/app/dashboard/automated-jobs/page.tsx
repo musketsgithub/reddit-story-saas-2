@@ -382,16 +382,6 @@ export default function AutomatedJobsPage() {
                     >
                       <Trash2 className="w-5 h-5" />
                     </button>
-
-                    {job.status === 'failed' && (
-                      <button
-                        onClick={() => retryJob(job.id)}
-                        className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
-                        disabled={retryingJobId === job.id}
-                      >
-                        {retryingJobId === job.id ? 'Retrying...' : 'Retry'}
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -424,7 +414,7 @@ export default function AutomatedJobsPage() {
                       Recent Executions
                     </h4>
                     <div className="space-y-2">
-                      {job.job_executions.slice(0, 3).map((execution) => (
+                      {job.job_executions.slice().reverse().slice(0, 3).map((execution) => (
                         <div key={execution.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
                           <div className="flex items-center gap-3">
                             <span className={`px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${getStatusColor(execution.status)}`}>

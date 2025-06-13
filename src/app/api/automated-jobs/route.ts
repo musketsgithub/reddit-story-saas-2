@@ -6,6 +6,8 @@ import { captureTitleCard } from '@/lib/captureTitleCard'
 import { getBaseUrl } from '@/lib/utils'
 import path from 'path'
 import fs from 'fs/promises'
+import os from 'os'
+import { readFile, unlink } from 'fs/promises'
 
 export async function GET(request: NextRequest) {
   try {
@@ -444,7 +446,7 @@ async function generateFirstVideo(job: any) {
 async function fetchTopStoryFromSubreddit(job: any) {
   try {
     // Use the same render backend API that manual story selection uses
-    const API_BASE_URL = 'https://reddit-saas-backend.onrender.com'
+    const API_BASE_URL = getBaseUrl();
     
     const params = new URLSearchParams({
       subreddit: job.subreddit,
@@ -710,18 +712,45 @@ async function generateVideoForStory(story: any, job: any, profile: any = null) 
     formData.append('jobName', job.name)
     
     // For automated jobs, generate a title card image using Puppeteer
-    const tempPath = path.join('/tmp', `title-card-${Date.now()}.png`);
-    const baseUrl = getBaseUrl();
-    
+    const tempDir = os.tmpdir()
+    const outputPath = path.join(tempDir, `title-card-${Date.now()}.png`)
+
+    // Generate the title card image
     await captureTitleCard({
-      ...finalTitleCardData,
-      outputPath: tempPath,
-      baseUrl
-    });
-    const titleCardImageData = await fs.readFile(tempPath);
-    formData.append('titleCardImage', new Blob([titleCardImageData]), 'title-card.png');
-    await fs.unlink(tempPath);
-    
+      username: story.author,
+      postTitle: story.title,
+      upvotes: story.score.toString(),
+      comments: story.num_comments.toString(),
+      cardWidth: 800,
+      showProfilePic: true,
+      profileColor: '#FF4500',
+      showTrophies: true,
+      outputPath
+    })
+
+    // Read the generated image
+    const imageBuffer = await readFile(outputPath)
+
+    // Clean up the temporary file
+    await unlink(outputPath)
+
+    // Upload to Google Drive
+    const imageBlob = new Blob([imageBuffer], { type: 'image/png' })
+    const driveFormData = new FormData()
+    driveFormData.append('file', imageBlob, 'title-card.png')
+    driveFormData.append('userId', job.user_id)
+
+    const uploadResponse = await fetch(`${getBaseUrl()}/api/drive/upload`, {
+      method: 'POST',
+      body: driveFormData
+    })
+
+    if (!uploadResponse.ok) {
+      throw new Error('Failed to upload title card to Google Drive')
+    }
+
+    const { fileId } = await uploadResponse.json()
+
     // Call the existing video generation API
     const response = await fetch(`${getBaseUrl()}/api/video/generate`, {
       method: 'POST',
@@ -754,7 +783,7 @@ async function generateTitleCardImage(titleCardSettings: any, story: any) {
     const cardHtml = generateExactTitleCardHTML(titleCardSettings, story)
     
     // Call the render-html endpoint to convert HTML to image
-    const response = await fetch(`${getBaseUrl()}/api/render-html`, {
+    const response = await fetch(`${getBaseUrl()}/api/title-card/render`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

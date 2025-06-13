@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Clock, Edit3, Eye, RotateCcw, FileText, AlertCircle, CheckCircle } from 'lucide-react';
+import { getBaseUrl } from '@/lib/utils';
 
 interface StoryEditorProps {
   storyId: string;
@@ -27,7 +28,7 @@ export function StoryEditor({ storyId, subreddit, onContinue }: StoryEditorProps
   const [wordCount, setWordCount] = useState(0);
   const [estimatedDuration, setEstimatedDuration] = useState(0);
 
-  const API_BASE_URL = 'https://reddit-saas-backend.onrender.com';
+  const API_BASE_URL = getBaseUrl();
 
   useEffect(() => {
     fetchStory();

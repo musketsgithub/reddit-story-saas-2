@@ -23,6 +23,7 @@ interface VideoJob {
     quality: string;
     fileSize?: string;
   };
+  automatedJobId?: string;
 }
 
 export default function VideosPage() {
@@ -128,12 +129,12 @@ export default function VideosPage() {
     }
   };
 
-  const retryJob = async (jobId: string) => {
-    setRetryingJobId(jobId);
+  const retryJob = async (automatedJobId: string) => {
+    setRetryingJobId(automatedJobId);
     await fetch('/api/automated-jobs/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jobId, manualTrigger: true }),
+      body: JSON.stringify({ jobId: automatedJobId, manualTrigger: true })
     });
     setRetryingJobId(null);
     fetchUserVideos();
@@ -254,11 +255,12 @@ export default function VideosPage() {
                       )}
                       {job.status === 'failed' && (
                         <button
-                          onClick={() => retryJob(job.jobId)}
-                          className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
-                          disabled={retryingJobId === job.jobId}
+                          onClick={() => job.automatedJobId ? retryJob(job.automatedJobId) : null}
+                          className={`bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors ${!job.automatedJobId ? 'opacity-50 cursor-not-allowed' : ''}`}
+                          disabled={!job.automatedJobId || retryingJobId === job.automatedJobId}
+                          title={!job.automatedJobId ? 'Retry only available for automated jobs' : ''}
                         >
-                          {retryingJobId === job.jobId ? 'Retrying...' : 'Retry'}
+                          {retryingJobId === job.automatedJobId ? 'Retrying...' : 'Retry'}
                         </button>
                       )}
                       <button

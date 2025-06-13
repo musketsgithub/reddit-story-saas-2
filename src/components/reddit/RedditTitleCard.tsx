@@ -93,65 +93,21 @@ export default function RedditTitleCardCustomizer({
     try {
       console.log('Attempting to capture title card as image...');
       
-      // Get the HTML content of the card with processed images
-      const cardElement = cardRef.current;
-      const processedHtml = await processHTML(cardElement);
-      
-      // Get all styles applied to the document
-      const styles = Array.from(document.styleSheets)
-        .map(sheet => {
-          try {
-            return Array.from(sheet.cssRules)
-              .map(rule => rule.cssText)
-              .join('\n');
-          } catch (e) {
-            // Skip external stylesheets
-            return '';
-          }
-        })
-        .join('\n');
-
-      // Create a complete HTML document with all necessary styles
-      const fullHtml = `
-        <!DOCTYPE html>
-        <html>
-          <head>
-            <meta charset="utf-8">
-            <style>
-              ${styles}
-              /* Additional styles to ensure proper rendering */
-              body {
-                margin: 0;
-                padding: 0;
-                display: flex;
-                justify-content: center;
-                align-items: center;
-                min-height: 100vh;
-                background: white;
-              }
-            </style>
-          </head>
-          <body>
-            ${processedHtml}
-          </body>
-        </html>
-      `;
-
-      const { width, height } = cardElement.getBoundingClientRect();
-      console.log('Card dimensions:', { width, height });
-      console.log('HTML length:', fullHtml.length);
-
       // Send to server for rendering
-      const response = await fetch('/api/render-html', {
+      const response = await fetch('/api/title-card/render', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          html: fullHtml,
-          width: Math.ceil(width),
-          height: Math.ceil(height),
-          wait_time: 500 // Increased wait time to ensure styles are loaded
+          username,
+          postTitle,
+          upvotes,
+          comments,
+          cardWidth,
+          showProfilePic,
+          profileColor,
+          showTrophies
         }),
       });
 
