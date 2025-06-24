@@ -101,6 +101,33 @@ export async function POST(request: NextRequest) {
 async function executeJob(job: any, supabase: any) {
   console.log(`Processing job: ${job.name} for subreddit: ${job.subreddit}`)
   
+  // Check user's credit balance before execution
+  console.log(`Checking credit balance for user ${job.user_id}`)
+  const { data: userProfile, error: balanceError } = await supabase
+    .from('user_profiles')
+    .select('credit_balance')
+    .eq('user_id', job.user_id)
+    .single()
+
+  if (balanceError && balanceError.code !== 'PGRST116') {
+    console.error('Error checking credit balance:', balanceError)
+    // Don't execute the job if we can't check balance
+    await logJobExecutionSkipped(supabase, job, 'Failed to check credit balance')
+    return
+  }
+
+  const currentBalance = userProfile?.credit_balance || 0
+  console.log(`User ${job.user_id} has ${currentBalance} credits`)
+
+  // Estimate minimum credits needed (we'll use 25 as a safe estimate)
+  const estimatedCreditsNeeded = 25
+  
+  if (currentBalance < estimatedCreditsNeeded) {
+    console.log(`Skipping job execution: insufficient credits (${currentBalance} < ${estimatedCreditsNeeded})`)
+    await logJobExecutionSkipped(supabase, job, `Insufficient credits: ${currentBalance} available, ${estimatedCreditsNeeded} estimated needed`)
+    return
+  }
+  
   // Create job execution record
   const { data: execution, error: execError } = await supabase
     .from('job_executions')
@@ -179,6 +206,24 @@ async function executeJob(job: any, supabase: any) {
   }
 
   // Update job's last run and next run time
+  await updateJobNextRunTime(supabase, job)
+}
+
+async function logJobExecutionSkipped(supabase: any, job: any, reason: string) {
+  console.log(`Skipping job execution for "${job.name}": ${reason}`)
+  
+  // Create a skipped execution record
+  await supabase
+    .from('job_executions')
+    .insert({
+      job_id: job.id,
+      status: 'skipped',
+      error_message: reason,
+      started_at: new Date().toISOString(),
+      completed_at: new Date().toISOString()
+    })
+
+  // Still update next run time so the job doesn't get stuck
   await updateJobNextRunTime(supabase, job)
 }
 
@@ -338,7 +383,7 @@ async function generateVideoForStory(story: any, job: any) {
         volume: 30
       },
       video: {
-        background: job.video_settings.videoBackground?.id || job.video_settings.background || 'minecraft',
+        background: job.video_settings.videoBackground.id,
         format: job.video_settings.format || 'mp4',
         quality: job.video_settings.quality || '1080p',
         duration: job.video_settings.duration || 60
@@ -388,18 +433,51 @@ async function generateVideoForStory(story: any, job: any) {
     await fs.unlink(tempPath);
     
     // Call the existing video generation API to actually CREATE the job
+    console.log(`🚀 Calling video generation API for automated job...`);
     const response = await fetch(`${getBaseUrl()}/api/video/generate`, {
       method: 'POST',
       body: formData
     })
 
+    console.log(`📡 Video generation API response: ${response.status} ${response.statusText}`);
+
     if (!response.ok) {
       const errorText = await response.text()
+      console.error(`❌ Video generation API failed: ${response.status} - ${errorText}`);
       throw new Error(`Video generation failed: ${response.status} - ${errorText}`)
     }
 
     const result = await response.json()
-    console.log(`Video job ${result.jobId} created successfully for backend processing`)
+    console.log(`✅ Video job created successfully:`, result);
+    console.log(`🎬 Job ID: ${result.jobId}`);
+    console.log(`💰 Credits should have been deducted by the video generation API`)
+
+    // Trigger video processing explicitly for automated jobs
+    try {
+      console.log(`🔄 Triggering video processing for automated job...`);
+      const triggerResponse = await fetch(`${getBaseUrl()}/api/video/trigger-processing`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          jobId: result.jobId,
+          source: 'automated_job'
+        })
+      });
+
+      if (triggerResponse.ok) {
+        const triggerResult = await triggerResponse.json();
+        console.log(`✅ Video processing triggered successfully:`, triggerResult);
+      } else {
+        const triggerError = await triggerResponse.text();
+        console.warn(`⚠️ Failed to trigger video processing: ${triggerResponse.status} - ${triggerError}`);
+        // Don't fail the whole job, processing might start automatically
+      }
+    } catch (triggerError) {
+      console.warn(`⚠️ Error triggering video processing (non-fatal):`, triggerError);
+      // Don't fail the whole job
+    }
 
     // Mark the Reddit post as used after successful video job creation
     try {

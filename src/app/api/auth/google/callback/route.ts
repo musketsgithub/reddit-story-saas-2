@@ -13,7 +13,19 @@ export async function GET(request: NextRequest) {
     if (error) {
       console.error('OAuth error:', error)
       return new Response(
-        `<html><body><script>window.close();</script><p>Authorization failed. You can close this window.</p></body></html>`,
+        `<html><body>
+          <script>
+            if (window.opener) {
+              // Desktop popup - notify parent and close
+              window.opener.postMessage({ type: 'GOOGLE_OAUTH_ERROR', error: '${error}' }, '*');
+              window.close();
+            } else {
+              // Mobile redirect - show error message
+              document.body.innerHTML = '<p>Authorization failed. Please try again.</p>';
+            }
+          </script>
+          <p>Authorization failed. You can close this window.</p>
+        </body></html>`,
         { headers: { 'Content-Type': 'text/html' } }
       )
     }
@@ -65,7 +77,19 @@ export async function GET(request: NextRequest) {
       const errorData = await tokenResponse.text()
       console.error('Token exchange failed:', errorData)
       return new Response(
-        `<html><body><script>window.close();</script><p>Token exchange failed. You can close this window.</p></body></html>`,
+        `<html><body>
+          <script>
+            if (window.opener) {
+              // Desktop popup - notify parent and close
+              window.opener.postMessage({ type: 'GOOGLE_OAUTH_ERROR', error: 'Token exchange failed' }, '*');
+              window.close();
+            } else {
+              // Mobile redirect - show error message
+              document.body.innerHTML = '<p>Token exchange failed. Please try again.</p>';
+            }
+          </script>
+          <p>Token exchange failed. You can close this window.</p>
+        </body></html>`,
         { headers: { 'Content-Type': 'text/html' } }
       )
     }
@@ -75,7 +99,19 @@ export async function GET(request: NextRequest) {
     if (!tokens.access_token || !tokens.refresh_token) {
       console.error('Missing tokens in response:', tokens)
       return new Response(
-        `<html><body><script>window.close();</script><p>Failed to obtain tokens. You can close this window.</p></body></html>`,
+        `<html><body>
+          <script>
+            if (window.opener) {
+              // Desktop popup - notify parent and close
+              window.opener.postMessage({ type: 'GOOGLE_OAUTH_ERROR', error: 'Failed to obtain tokens' }, '*');
+              window.close();
+            } else {
+              // Mobile redirect - show error message
+              document.body.innerHTML = '<p>Failed to obtain tokens. Please try again.</p>';
+            }
+          </script>
+          <p>Failed to obtain tokens. You can close this window.</p>
+        </body></html>`,
         { headers: { 'Content-Type': 'text/html' } }
       )
     }
@@ -129,7 +165,19 @@ export async function GET(request: NextRequest) {
       if (insertError) {
         console.error('Failed to store Google Drive tokens:', insertError)
         return new Response(
-          `<html><body><script>window.close();</script><p>Failed to save tokens: ${insertError.message}. You can close this window.</p></body></html>`,
+          `<html><body>
+            <script>
+              if (window.opener) {
+                // Desktop popup - notify parent and close
+                window.opener.postMessage({ type: 'GOOGLE_OAUTH_ERROR', error: 'Failed to save tokens: ${insertError.message}' }, '*');
+                window.close();
+              } else {
+                // Mobile redirect - show error message
+                document.body.innerHTML = '<p>Failed to save tokens: ${insertError.message}. Please try again.</p>';
+              }
+            </script>
+            <p>Failed to save tokens: ${insertError.message}. You can close this window.</p>
+          </body></html>`,
           { headers: { 'Content-Type': 'text/html' } }
         )
       }
@@ -139,8 +187,25 @@ export async function GET(request: NextRequest) {
 
     console.log(`Successfully stored Google Drive tokens for user ${userId}`)
 
-    // Redirect back to the original page instead of showing success page
-    return NextResponse.redirect(absoluteRedirectUrl, 302)
+    // SUCCESS: Handle desktop popup vs mobile redirect differently
+    return new Response(
+      `<html><body>
+        <script>
+          if (window.opener) {
+            // Desktop popup - notify parent window and close popup
+            console.log('OAuth success in popup, notifying parent window');
+            window.opener.postMessage({ type: 'GOOGLE_OAUTH_SUCCESS' }, '*');
+            window.close();
+          } else {
+            // Mobile redirect - redirect the whole page back to the app
+            console.log('OAuth success in redirect, redirecting to: ${absoluteRedirectUrl}');
+            window.location.href = '${absoluteRedirectUrl}';
+          }
+        </script>
+        <p>Google Drive connected successfully! This window should close automatically.</p>
+      </body></html>`,
+      { headers: { 'Content-Type': 'text/html' } }
+    )
 
   } catch (error) {
     console.error('Error in Google OAuth callback:', error)

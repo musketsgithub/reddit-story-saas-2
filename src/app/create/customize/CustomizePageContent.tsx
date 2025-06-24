@@ -2,13 +2,16 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/components/auth/AuthProvider'
 import { VoiceSelector } from '@/components/voice/VoiceSelector'
-import { ArrowLeft, Play, Pause, CheckCircle } from 'lucide-react'
+import { ArrowLeft, Play, Pause, CheckCircle, Coins, AlertCircle } from 'lucide-react'
 import RedditTitleCardCustomizer from '@/components/reddit/RedditTitleCard'
 import { AVAILABLE_AUDIO_OPTIONS, AVAILABLE_VIDEO_OPTIONS } from '@/constants/videoOptions'
+import { realtimeVideoJobManager } from '@/lib/realtimeVideoJobManager'
+import CreditBalance from '@/components/credits/CreditBalance'
+import InsufficientCreditsModal from '@/components/credits/InsufficientCreditsModal'
 
 interface Voice {
   voice_id: string
@@ -81,6 +84,20 @@ export default function CustomizePageContent() {
   // Google Drive integration
   const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
   const [googleDriveConnecting, setGoogleDriveConnecting] = useState(false)
+  const [googleDriveTokens, setGoogleDriveTokens] = useState<any>(null)
+  const [isDriveLoading, setIsDriveLoading] = useState(true)
+  const [jobAlreadyExists, setJobAlreadyExists] = useState(false)
+  const [existingJobId, setExistingJobId] = useState<string | null>(null)
+  
+  // Credit system state
+  const [creditCost, setCreditCost] = useState<number>(0)
+  const [creditCalculating, setCreditCalculating] = useState(false)
+  const [showInsufficientCreditsModal, setShowInsufficientCreditsModal] = useState(false)
+  const [creditError, setCreditError] = useState<{
+    required: number
+    current: number
+    shortfall: number
+  } | null>(null)
 
   // Calculate completion status for each tab
   const completionStatus = {
@@ -109,6 +126,75 @@ export default function CustomizePageContent() {
         default: return tab;
       }
     });
+
+  const checkGoogleDriveStatus = useCallback(async () => {
+    if (!user?.id) return; // Don't run if user is not loaded
+    try {
+      const response = await fetch(`/api/auth/google/status?userId=${user.id}`);
+      const data = await response.json();
+      setGoogleDriveConnected(data.connected);
+      if (data.connected) {
+          setGoogleDriveTokens(data.tokens);
+      }
+    } catch (error) {
+      console.error('Error checking Google Drive status:', error);
+      setGoogleDriveConnected(false);
+    }
+  }, [user?.id, setGoogleDriveConnected, setGoogleDriveTokens]);
+
+  // Function to check if a job already exists for this story
+  const checkExistingJob = useCallback(async () => {
+    if (!user || !storyId) return;
+    
+    try {
+      const response = await fetch(`/api/videos/check-existing?storyId=${storyId}&userId=${user.id}`);
+      if (response.ok) {
+        const result = await response.json();
+        if (result.hasExistingJob) {
+          setJobAlreadyExists(true);
+          setExistingJobId(result.jobId);
+        }
+      }
+    } catch (error) {
+      console.log('Error checking existing job:', error);
+      // Fail silently to avoid blocking users
+    }
+  }, [user, storyId]);
+
+  // Calculate credit cost when story content changes
+  const calculateCreditCost = useCallback(async () => {
+    if (!editedStoryTitle.trim() && !editedStoryContent.trim()) {
+      setCreditCost(0);
+      return;
+    }
+
+    setCreditCalculating(true);
+    try {
+      const response = await fetch('/api/credits/calculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: editedStoryTitle,
+          content: editedStoryContent
+        })
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setCreditCost(data.creditCost);
+      }
+    } catch (error) {
+      console.error('Error calculating credit cost:', error);
+    } finally {
+      setCreditCalculating(false);
+    }
+  }, [editedStoryTitle, editedStoryContent]);
+
+  // Recalculate cost when story content changes
+  useEffect(() => {
+    const timeoutId = setTimeout(calculateCreditCost, 500); // Debounce
+    return () => clearTimeout(timeoutId);
+  }, [calculateCreditCost]);
 
   // Load saved voice selection from localStorage
   useEffect(() => {
@@ -156,7 +242,7 @@ export default function CustomizePageContent() {
             setEditedStoryTitle(storyData.title);
             setEditedStoryContent(storyData.content);
             setTitleCardPostTitle(storyData.title);
-            localStorage.setItem('selectedStory', JSON.stringify(storyData));
+            localStorage.setItem('selectedStory', JSON.stringify({ ...storyData, subreddit: subredditName }));
         } catch (error) {
             console.error('Error fetching story details:', error);
             router.push('/create');
@@ -192,37 +278,56 @@ export default function CustomizePageContent() {
   useEffect(() => {
     if (!loading && !user) {
       router.push('/login')
+    } else if (user) {
+      // Once user is available, check their drive status and existing jobs
+      checkGoogleDriveStatus();
+      checkExistingJob();
     }
-  }, [user, loading, router])
+  }, [user, loading, router, checkGoogleDriveStatus, checkExistingJob])
 
-  // Check Google Drive connection status
+  // Automatically switch to the title card tab when other sections are complete
   useEffect(() => {
-    const checkGoogleDriveStatus = async () => {
-      if (!user?.id) return
-      
-      try {
-        const response = await fetch(`/api/auth/google/status?userId=${user.id}`)
-        if (response.ok) {
-          const data = await response.json()
-          setGoogleDriveConnected(data.connected)
-        }
-      } catch (error) {
-        console.error('Error checking Google Drive status:', error)
-      }
-    }
+    const mainSettingsDone = 
+      completionStatus.storyEditor &&
+      completionStatus.voiceSelection &&
+      completionStatus.audioSelection &&
+      completionStatus.videoSelection;
 
-    checkGoogleDriveStatus()
-  }, [user?.id])
+    // If the main settings are complete and we aren't already on the title card tab,
+    // and the title card itself isn't finished, switch to it automatically.
+    if (mainSettingsDone && activeTab !== 'titleCard' && !completionStatus.titleCard) {
+      setActiveTab('titleCard');
+    }
+  }, [
+    completionStatus.storyEditor,
+    completionStatus.voiceSelection,
+    completionStatus.audioSelection,
+    completionStatus.videoSelection,
+    completionStatus.titleCard,
+    activeTab
+  ]);
 
   const handleConnectGoogleDrive = async () => {
-    if (!user?.id) return
-    
+    if (!user?.id) {
+      alert("You must be logged in to connect to Google Drive.");
+      return;
+    }
     setGoogleDriveConnecting(true)
+
     try {
-      const response = await fetch(`/api/auth/google/connect?userId=${user.id}`)
+      const response = await fetch(`/api/auth/google/connect?userId=${user.id}&redirect=${encodeURIComponent(window.location.href)}`)
       if (response.ok) {
         const data = await response.json()
-        // Open OAuth popup
+        
+        // Detect mobile device
+        const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
+        if (isMobile) {
+          // Redirect the whole page on mobile
+          window.location.href = data.authUrl
+          return
+        }
+        
+        // Open OAuth popup on desktop
         const popup = window.open(data.authUrl, 'googleOAuth', 'width=500,height=600')
         
         // Listen for postMessage from popup
@@ -237,9 +342,14 @@ export default function CustomizePageContent() {
               checkGoogleDriveStatus()
             }, 1000)
             window.removeEventListener('message', handleMessage)
+          } else if (event.data?.type === 'GOOGLE_OAUTH_ERROR') {
+            console.log('OAuth error message received:', event.data.error)
+            popup?.close()
+            setGoogleDriveConnecting(false)
+            alert(`Failed to connect Google Drive: ${event.data.error}`)
+            window.removeEventListener('message', handleMessage)
           }
         }
-        
         window.addEventListener('message', handleMessage)
         
         // Fallback: Listen for popup closure
@@ -267,24 +377,6 @@ export default function CustomizePageContent() {
     }
   }
 
-  const checkGoogleDriveStatus = async () => {
-    if (!user?.id) return
-    
-    try {
-      console.log('Checking Google Drive status for user:', user.id)
-      const response = await fetch(`/api/auth/google/status?userId=${user.id}`)
-      if (response.ok) {
-        const data = await response.json()
-        console.log('Google Drive status response:', data)
-        setGoogleDriveConnected(data.connected)
-      } else {
-        console.error('Status check failed:', response.status, response.statusText)
-      }
-    } catch (error) {
-      console.error('Error checking Google Drive status:', error)
-    }
-  }
-
   // Stop audio when component unmounts or when a new audio is played
   useEffect(() => {
     return () => {
@@ -305,6 +397,43 @@ export default function CustomizePageContent() {
 
   if (!user || !storyId || !subreddit || !selectedStory) {
       return null;
+  }
+
+  // If a job already exists for this story, redirect to that job's page
+  if (jobAlreadyExists && existingJobId) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="max-w-md mx-auto bg-white rounded-lg shadow-lg p-6 text-center">
+          <div className="mb-4">
+            <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-blue-100">
+              <svg className="h-6 w-6 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.962-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
+              </svg>
+            </div>
+          </div>
+          <h3 className="text-lg font-medium text-gray-900 mb-2">
+            Video Already Generated
+          </h3>
+          <p className="text-sm text-gray-500 mb-4">
+            A video has already been created for this story. You can view its status or start with a different story.
+          </p>
+          <div className="space-y-3">
+            <button
+              onClick={() => router.push(`/create/generate?jobId=${existingJobId}`)}
+              className="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+            >
+              View Video Status
+            </button>
+            <button
+              onClick={() => router.push(`/create/stories?subreddit=${subreddit}`)}
+              className="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+            >
+              Choose Different Story
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const handleVoiceSelect = (voice: Voice) => {
@@ -376,117 +505,91 @@ export default function CustomizePageContent() {
        return;
     }
 
+    setIsStoryLoading(true);
+
     try {
-      // Wait for title card image
-      let titleCardImageData = null;
-      
-      // Switch to title card tab if needed
-      if (activeTab !== 'titleCard') {
-        setActiveTab('titleCard');
-        // Give time for component to render
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-
-      // Find the title card component and capture image
-      const titleCardElement = document.querySelector('[data-title-card]');
-      if (titleCardElement && (titleCardElement as any).captureImage) {
-        titleCardImageData = await (titleCardElement as any).captureImage();
-      }
-
-      if (!titleCardImageData) {
-        throw new Error('Failed to capture title card image');
-      }
-
-      // Create video generation data with captured image
-      const finalTitleCardSettings = {
-        username: titleCardUsername,
-        postTitle: titleCardPostTitle,
-        upvotes: titleCardUpvotes,
-        comments: titleCardComments,
-        cardWidth: titleCardCardWidth,
-        showProfilePic: titleCardShowProfilePic,
-        profileColor: titleCardProfileColor,
-        showTrophies: titleCardShowTrophies,
-        imageData: titleCardImageData
-      };
-
-      // Fetch Google Drive tokens from user profile
-      let googleDriveTokens = null;
-      try {
-        const response = await fetch(`/api/auth/google/status?userId=${user?.id}`);
-        const statusData = await response.json();
-        
-        if (statusData.connected && statusData.tokens) {
-          googleDriveTokens = statusData.tokens;
-          console.log('Google Drive tokens retrieved successfully');
-        } else {
-          console.error('Google Drive status response:', statusData);
-          alert('Google Drive connection lost. Please reconnect your Google Drive account.');
-          return;
-        }
-      } catch (error) {
-        console.error('Error fetching Google Drive tokens:', error);
-        alert('Failed to verify Google Drive connection. Please try again.');
-        return;
-      }
-
+      // Construct the complete video generation data object
       const videoGenerationData = {
         story: {
           id: selectedStory.id,
           title: editedStoryTitle,
           content: editedStoryContent,
           author: selectedStory.author,
-          subreddit: subreddit
+          story_subreddit: subreddit,
+          score: selectedStory.score,
+          created_utc: selectedStory.created_utc
         },
-
         voice: {
           voice_id: selectedVoice.voice_id,
           name: selectedVoice.name,
           speed: 1.0,
         },
-
         backgroundMusic: {
           id: selectedAudio.id,
           name: selectedAudio.name,
           url: selectedAudio.url,
           volume: musicVolume,
         },
-
         video: {
           background: selectedVideo.id,
           format: 'vertical',
           quality: '1080p',
           duration: estimatedDuration,
         },
-
-        titleCard: finalTitleCardSettings,
-
+        titleCard: {
+          username: titleCardUsername,
+          postTitle: titleCardPostTitle,
+          upvotes: titleCardUpvotes,
+          comments: titleCardComments,
+          cardWidth: titleCardCardWidth,
+          showProfilePic: titleCardShowProfilePic,
+          profileColor: titleCardProfileColor,
+          showTrophies: titleCardShowTrophies,
+        },
         userId: user?.id,
         createdAt: new Date().toISOString(),
-        googleDriveTokens: googleDriveTokens, // Include the Google Drive tokens
+        googleDriveTokens: googleDriveTokens,
         uploadSettings: {
-          isAutomated: false,  // Manual video creation
-          jobName: undefined   // No job name for manual videos
+          isAutomated: false,
+          jobName: undefined
         }
       };
 
-      console.log('Preparing video generation with data:', videoGenerationData);
-      console.log('Title card image captured:', !!titleCardImageData);
-      console.log('Google Drive tokens included:', !!googleDriveTokens);
+      // Use the realtime manager to submit the job
+      const result = await realtimeVideoJobManager.submitJob(videoGenerationData);
 
-      // Store generation data in localStorage for the generate page
-      localStorage.setItem('videoGenerationData', JSON.stringify(videoGenerationData));
-      console.log('Saved generation data to localStorage');
-
-      // Add a small delay to ensure localStorage write is complete
-      await new Promise(resolve => setTimeout(resolve, 100));
-
-      // Redirect to the generate page
-      router.push(`/create/generate?story=${storyId}&subreddit=${subreddit}`);
-
+      if (result.success && result.jobId) {
+        console.log(`✅ Job submitted successfully via manager. Job ID: ${result.jobId}`);
+        // Redirect to the new real-time generate page
+        router.push(`/create/generate?jobId=${result.jobId}`);
+      } else {
+        // Check if it's an insufficient credits error
+        if (result.error?.includes('Insufficient credits')) {
+          const creditMatch = result.error.match(/required:\s*(\d+).*current:\s*(\d+).*shortfall:\s*(\d+)/);
+          if (creditMatch) {
+            const required = parseInt(creditMatch[1]);
+            const current = parseInt(creditMatch[2]);
+            const shortfall = parseInt(creditMatch[3]);
+            setCreditError({ required, current, shortfall });
+            setShowInsufficientCreditsModal(true);
+          } else {
+            // Fallback if we can't parse the error
+            setCreditError({ 
+              required: creditCost || 0, 
+              current: 0, 
+              shortfall: creditCost || 0 
+            });
+            setShowInsufficientCreditsModal(true);
+          }
+        } else {
+          throw new Error(result.error || 'Failed to submit job via the real-time manager.');
+        }
+      }
     } catch (error) {
-      console.error('Error preparing video generation:', error);
-      alert('Failed to prepare video generation. Please try again.');
+      console.error('Error preparing or submitting video generation:', error);
+      alert(`Failed to start video generation: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    } finally {
+      setIsStoryLoading(false);
     }
   };
 
@@ -907,6 +1010,28 @@ export default function CustomizePageContent() {
       {selectedStory && (
         <div className="fixed bottom-0 left-0 right-0 w-full p-4 bg-white shadow-lg z-50">
           <div className="flex flex-col items-center">
+            {/* Credit balance and cost display */}
+            <div className="mb-3 flex items-center gap-6">
+              <CreditBalance 
+                onBuyCredits={() => router.push('/credits')}
+                showDetails={true}
+              />
+              
+              {creditCost > 0 && (
+                <div className="flex items-center gap-2 text-sm">
+                  <Coins className="w-4 h-4 text-green-600" />
+                  <span className="text-gray-600">Cost:</span>
+                  {creditCalculating ? (
+                    <div className="w-4 h-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+                  ) : (
+                    <span className="font-medium text-green-600">
+                      {creditCost} credits (${(creditCost * 0.01).toFixed(2)})
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Warning message for incomplete sections */}
             {!allTabsComplete && (
               <div className="mb-3 text-center">
@@ -935,6 +1060,20 @@ export default function CustomizePageContent() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Insufficient Credits Modal */}
+      {creditError && (
+        <InsufficientCreditsModal
+          isOpen={showInsufficientCreditsModal}
+          onClose={() => {
+            setShowInsufficientCreditsModal(false);
+            setCreditError(null);
+          }}
+          required={creditError.required}
+          current={creditError.current}
+          shortfall={creditError.shortfall}
+        />
       )}
     </div>
   )

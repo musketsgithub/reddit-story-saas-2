@@ -12,8 +12,11 @@ import {
   CheckCircle, 
   XCircle,
   Calendar,
-  ArrowRight
+  ArrowRight,
+  Coins,
+  AlertCircle
 } from 'lucide-react'
+import CreditBalance from '@/components/credits/CreditBalance'
 
 interface FrequencyDaily {
   type: 'daily'
@@ -67,6 +70,7 @@ export default function AutomatedJobsPage() {
   const [loadingJobs, setLoadingJobs] = useState(true)
   const [runningJobs, setRunningJobs] = useState<Set<string>>(new Set())
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null)
+  const [userBalance, setUserBalance] = useState<number>(0)
 
   useEffect(() => {
     if (!loading && !user) {
@@ -77,8 +81,23 @@ export default function AutomatedJobsPage() {
   useEffect(() => {
     if (user) {
       fetchJobs()
+      fetchUserBalance()
     }
   }, [user])
+
+  const fetchUserBalance = async () => {
+    if (!user?.id) return
+    
+    try {
+      const response = await fetch(`/api/credits/balance?userId=${user.id}`)
+      if (response.ok) {
+        const data = await response.json()
+        setUserBalance(data.balance || 0)
+      }
+    } catch (error) {
+      console.error('Error fetching user balance:', error)
+    }
+  }
 
   const fetchJobs = async () => {
     if (!user?.id) return
@@ -212,6 +231,7 @@ export default function AutomatedJobsPage() {
       case 'completed': return 'text-green-600 bg-green-100'
       case 'failed': return 'text-red-600 bg-red-100'
       case 'running': return 'text-blue-600 bg-blue-100'
+      case 'skipped': return 'text-yellow-600 bg-yellow-100'
       default: return 'text-gray-600 bg-gray-100'
     }
   }
@@ -221,6 +241,7 @@ export default function AutomatedJobsPage() {
       case 'completed': return <CheckCircle className="w-4 h-4" />
       case 'failed': return <XCircle className="w-4 h-4" />
       case 'running': return <Clock className="w-4 h-4 animate-spin" />
+      case 'skipped': return <AlertCircle className="w-4 h-4" />
       default: return <Clock className="w-4 h-4" />
     }
   }
@@ -298,14 +319,50 @@ export default function AutomatedJobsPage() {
                 Set up automatic video generation from your favorite subreddits
               </p>
             </div>
-            <button
-              onClick={() => router.push('/dashboard/automated-jobs/create')}
-              className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
-            >
-              <Plus className="w-5 h-5" />
-              New Job
-            </button>
+            <div className="flex items-center gap-4">
+              <CreditBalance 
+                onBuyCredits={() => router.push('/credits')}
+                showDetails={true}
+              />
+              <div className="flex gap-2">
+                <button
+                  onClick={() => router.push('/dashboard')}
+                  className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-lg transition-colors"
+                >
+                  Back to Dashboard
+                </button>
+                <button
+                  onClick={() => router.push('/dashboard/automated-jobs/create')}
+                  className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
+                >
+                  <Plus className="w-5 h-5" />
+                  New Job
+                </button>
+              </div>
+            </div>
           </div>
+
+          {/* Credit Warning for Low Balance */}
+          {userBalance < 100 && jobs.some(job => job.enabled) && (
+            <div className="mt-4 bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-yellow-600 mt-0.5" />
+                <div className="text-sm">
+                  <h3 className="font-medium text-yellow-900 mb-1">Low Credit Balance</h3>
+                  <p className="text-yellow-800">
+                    You have {userBalance} credits remaining. Active automated jobs may fail to run when your balance drops below 25 credits.
+                    <br />
+                    <button 
+                      onClick={() => router.push('/credits')}
+                      className="text-yellow-900 underline hover:no-underline font-medium"
+                    >
+                      Buy more credits
+                    </button> to keep your jobs running.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Jobs List */}
@@ -347,6 +404,25 @@ export default function AutomatedJobsPage() {
                     }`}>
                       {job.enabled ? 'Active' : 'Inactive'}
                     </span>
+                    
+                    {/* Credit Status Badge */}
+                    {job.enabled && (
+                      <span className={`px-2 py-1 rounded-full text-xs font-medium flex items-center gap-1 ${
+                        userBalance >= 25 
+                          ? 'bg-green-100 text-green-700' 
+                          : userBalance >= 10
+                          ? 'bg-yellow-100 text-yellow-700'
+                          : 'bg-red-100 text-red-700'
+                      }`}>
+                        <Coins className="w-3 h-3" />
+                        {userBalance >= 25 
+                          ? 'Credits OK' 
+                          : userBalance >= 10
+                          ? 'Credits Low'
+                          : 'Credits Critical'
+                        }
+                      </span>
+                    )}
                   </div>
                   
                   <div className="flex items-center gap-2">

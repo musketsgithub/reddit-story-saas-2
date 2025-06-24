@@ -64,6 +64,7 @@ export interface VideoGenerationData {
     content: string
     author?: string
     subreddit: string
+    story_subreddit?: string
   }
   voice: {
     voice_id: string
@@ -109,7 +110,7 @@ export const videoOperations = {
         story_title: data.story.title,
         story_content: data.story.content,
         story_author: data.story.author,
-        story_subreddit: data.story.subreddit,
+        story_subreddit: data.story.story_subreddit || data.story.subreddit,
         voice_id: data.voice.voice_id,
         voice_name: data.voice.name,
         background_music_id: data.backgroundMusic.id,
@@ -142,7 +143,7 @@ export const videoOperations = {
           story_title: data.story.title,
           story_content: data.story.content,
           story_author: data.story.author,
-          story_subreddit: data.story.subreddit,
+          story_subreddit: data.story.story_subreddit || data.story.subreddit,
           voice_id: data.voice.voice_id,
           voice_name: data.voice.name,
           background_music_id: data.backgroundMusic.id,

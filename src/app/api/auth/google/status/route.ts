@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Check if user has Google Drive credentials
+    // Check if user has Google Drive credentials - DATABASE ONLY, NO GOOGLE API CALLS
     const { data: profile, error } = await supabase
       .from('user_profiles')
       .select('google_drive_access_token, google_drive_refresh_token')
@@ -35,11 +35,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ connected: false })
     }
 
+    // Simply check if both tokens exist - no Google API calls for speed
     const connected = !!(profile.google_drive_access_token && profile.google_drive_refresh_token)
 
     // Return connection status and tokens if connected
     const response: any = { connected }
-    
     if (connected) {
       response.tokens = {
         access_token: profile.google_drive_access_token,

@@ -1,0 +1,94 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createServerClient } from '@/lib/supabase'
+import { getBaseUrl } from '@/lib/utils'
+import Stripe from 'stripe'
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
+  apiVersion: '2025-05-28.basil',
+})
+
+export async function POST(request: NextRequest) {
+  try {
+    const { packageId, userId } = await request.json()
+
+    if (!packageId || !userId) {
+      return NextResponse.json(
+        { error: 'Package ID and user ID are required' },
+        { status: 400 }
+      )
+    }
+
+    const supabase = createServerClient()
+
+    // Get the credit package details
+    const { data: packages, error: packagesError } = await supabase
+      .from('credit_packages')
+      .select('*')
+      .eq('id', packageId)
+      .single()
+
+    if (packagesError || !packages) {
+      return NextResponse.json(
+        { error: 'Invalid package ID' },
+        { status: 400 }
+      )
+    }
+
+    // Get user info for the checkout session
+    const { data: profile, error: profileError } = await supabase
+      .from('user_profiles')
+      .select('email, full_name')
+      .eq('user_id', userId)
+      .single()
+
+    if (profileError) {
+      console.error('Error fetching user profile:', profileError)
+    }
+
+    // Create Stripe checkout session
+    const session = await stripe.checkout.sessions.create({
+      payment_method_types: ['card'],
+      line_items: [
+        {
+          price_data: {
+            currency: 'usd',
+            product_data: {
+              name: `${packages.name} - ${packages.credits + (packages.bonus_credits || 0)} Credits`,
+              description: packages.description,
+              metadata: {
+                packageId: packages.id,
+                credits: packages.credits.toString(),
+                bonusCredits: (packages.bonus_credits || 0).toString(),
+              },
+            },
+            unit_amount: Math.round(packages.price * 100), // Stripe expects cents
+          },
+          quantity: 1,
+        },
+      ],
+      mode: 'payment',
+      success_url: `${getBaseUrl()}/credits/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${getBaseUrl()}/credits?canceled=true`,
+      customer_email: profile?.email,
+      metadata: {
+        userId,
+        packageId: packages.id,
+        credits: packages.credits.toString(),
+        bonusCredits: (packages.bonus_credits || 0).toString(),
+        packageName: packages.name,
+      },
+    })
+
+    return NextResponse.json({ 
+      sessionId: session.id,
+      url: session.url 
+    })
+
+  } catch (error) {
+    console.error('Error creating Stripe session:', error)
+    return NextResponse.json(
+      { error: 'Failed to create payment session' },
+      { status: 500 }
+    )
+  }
+} 

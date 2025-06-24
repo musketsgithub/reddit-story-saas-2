@@ -121,6 +121,42 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Check user's credit balance for automated jobs
+    console.log('Checking user credit balance for automated job creation...')
+    const { data: userBalance, error: balanceError } = await supabase
+      .from('user_profiles')
+      .select('credit_balance')
+      .eq('user_id', userId)
+      .single()
+
+    if (balanceError && balanceError.code !== 'PGRST116') {
+      console.error('Error checking credit balance:', balanceError)
+      return NextResponse.json(
+        { error: 'Failed to verify credit balance' },
+        { status: 500 }
+      )
+    }
+
+    const currentBalance = userBalance?.credit_balance || 0
+    console.log(`User credit balance: ${currentBalance} credits`)
+
+    // For automated jobs, we require at least 100 credits (enough for ~4 videos)
+    const minimumCreditsRequired = 100
+    if (currentBalance < minimumCreditsRequired) {
+      console.error(`Insufficient credits for automated job: ${currentBalance} < ${minimumCreditsRequired}`)
+      return NextResponse.json(
+        { 
+          error: 'Insufficient credits for automated job creation',
+          details: {
+            current: currentBalance,
+            required: minimumCreditsRequired,
+            shortfall: minimumCreditsRequired - currentBalance
+          }
+        },
+        { status: 402 }
+      )
+    }
+
     // Calculate next run time based on frequency
     const nextRunAt = calculateNextRunTime(frequency)
     
@@ -337,111 +373,9 @@ function calculateNextRunTime(frequency: any): string {
   return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 }
 
-async function generateFirstVideo(job: any) {
-  try {
-    const supabase = createServerClient()
-    
-    // Get user's Google Drive tokens
-    const { data: profile, error: profileError } = await supabase
-      .from('user_profiles')
-      .select('google_drive_access_token, google_drive_refresh_token')
-      .eq('user_id', job.user_id)
-      .single()
-
-    if (profileError || !profile?.google_drive_access_token || !profile?.google_drive_refresh_token) {
-      throw new Error('Google Drive tokens not found for user')
-    }
-    
-    // Create job execution record
-    const { data: execution, error: execError } = await supabase
-      .from('job_executions')
-      .insert({
-        job_id: job.id,
-        status: 'running'
-      })
-      .select()
-      .single()
-
-    if (execError) {
-      console.error('Error creating job execution:', execError)
-      throw new Error('Failed to create job execution record')
-    }
-
-    // Fetch top story from Reddit
-    const story = await fetchTopStoryFromSubreddit(job)
-    
-    if (!story) {
-      await supabase
-        .from('job_executions')
-        .update({
-          status: 'failed',
-          error_message: 'No suitable story found',
-          completed_at: new Date().toISOString()
-        })
-        .eq('id', execution.id)
-
-      throw new Error('No suitable story found')
-    }
-
-    // Generate video with the story
-    const videoResult = await generateVideoForStory(story, job, profile)
-    
-    if (videoResult.success) {
-      await supabase
-        .from('job_executions')
-        .update({
-          status: 'completed',
-          reddit_story_id: story.id,
-          reddit_story_title: story.title,
-          video_id: videoResult.videoId,
-          completed_at: new Date().toISOString()
-        })
-        .eq('id', execution.id)
-
-      // Update job's last run time
-      await supabase
-        .from('automated_jobs')
-        .update({
-          last_run_at: new Date().toISOString()
-        })
-        .eq('id', job.id)
-
-      // Mark the Reddit post as used
-      await markPostAsUsed(
-        {
-          id: story.id,
-          title: story.title,
-          permalink: (story as any).permalink,
-          author: story.author,
-          score: story.score,
-          virality_score: (story as any).virality_score,
-          subreddit: story.subreddit
-        },
-        job.user_id,
-        videoResult.videoId,
-        'automated'
-      )
-
-      console.log(`Successfully generated first video for job ${job.name}: ${videoResult.videoId}`)
-    } else {
-      await supabase
-        .from('job_executions')
-        .update({
-          status: 'failed',
-          error_message: videoResult.error,
-          reddit_story_id: story.id,
-          reddit_story_title: story.title,
-          completed_at: new Date().toISOString()
-        })
-        .eq('id', execution.id)
-
-      throw new Error(videoResult.error)
-    }
-  } catch (error) {
-    console.error('Error in generateFirstVideo:', error)
-    throw error
-  }
-}
+// REMOVED: generateFirstVideo function
+// This function was creating duplicate video jobs and is no longer needed
+// Video generation for automated jobs is now handled by the execution endpoint
 
 async function fetchTopStoryFromSubreddit(job: any) {
   try {
@@ -604,178 +538,9 @@ async function fetchFromRedditDirectly(job: any) {
   }
 }
 
-async function generateVideoForStory(story: any, job: any, profile: any = null) {
-  try {
-    // Get user's Google Drive tokens if not provided
-    if (!profile) {
-      const supabase = createServerClient()
-      const { data: userProfile, error: profileError } = await supabase
-        .from('user_profiles')
-        .select('google_drive_access_token, google_drive_refresh_token')
-        .eq('user_id', job.user_id)
-        .single()
-
-      if (profileError || !userProfile?.google_drive_access_token || !userProfile?.google_drive_refresh_token) {
-        throw new Error('Google Drive tokens not found for user')
-      }
-      profile = userProfile
-    }
-
-    // --- Prepare Title Card Data ---
-    const titleCardSettings = job.title_card_settings || {};
-    const finalTitleCardData = {
-      username: titleCardSettings.username === '[Dynamic Author]'
-        ? story.author
-        : titleCardSettings.username || story.author,
-      postTitle: titleCardSettings.postTitle === '[Dynamic Title]'
-        ? story.title
-        : titleCardSettings.postTitle || story.title,
-      upvotes: titleCardSettings.upvotes !== undefined
-        ? titleCardSettings.upvotes.toString()
-        : story.score?.toString() || '0',
-      comments: titleCardSettings.comments !== undefined
-        ? titleCardSettings.comments.toString()
-        : story.num_comments?.toString() || '0',
-      profileColor: titleCardSettings.profileColor || '#FF4500',
-      showProfilePic: titleCardSettings.showProfilePic !== false,
-      cardWidth: titleCardSettings.cardWidth || 800,
-      showTrophies: titleCardSettings.showTrophies !== false
-    };
-    // -----------------------------
-
-    // Prepare form data to match the video generation API requirements
-    const formData = new FormData()
-    
-    const videoData = {
-      story: {
-        id: story.id,
-        title: story.title,
-        content: story.content,
-        author: story.author,
-        subreddit: story.subreddit
-      },
-      voice: {
-        voice_id: job.voice_settings.voice_id || 'default',
-        name: job.voice_settings.name || 'Default Voice'
-      },
-      backgroundMusic: job.video_settings.backgroundMusic ? {
-        id: job.video_settings.backgroundMusic.id || 'fallen_down',
-        name: job.video_settings.backgroundMusic.name || 'Default Music',
-        url: job.video_settings.backgroundMusic.url || '/fallen_down.mp3',
-        volume: job.video_settings.musicVolume || 30
-      } : {
-        id: 'fallen_down',
-        name: 'Fallen Down',
-        url: '/fallen_down.mp3',
-        volume: 30
-      },
-      video: {
-        background: job.video_settings.videoBackground?.id || job.video_settings.background || 'minecraft',
-        format: job.video_settings.format || 'mp4',
-        quality: job.video_settings.quality || '1080p',
-        duration: job.video_settings.duration || 60
-      },
-      textStyling: job.text_styling_settings || {
-        textColor: '#ffffff',
-        fontFamily: 'Arial',
-        fontSize: 24,
-        fontWeight: 'normal',
-        textAlign: 'center',
-        hasBackground: true,
-        backgroundColor: '#000000',
-        backgroundOpacity: 0.7,
-        hasShadow: true
-      },
-      titleCard: finalTitleCardData,
-      userId: job.user_id,
-      createdAt: new Date().toISOString(),
-      googleDriveTokens: {
-        access_token: profile.google_drive_access_token,
-        refresh_token: profile.google_drive_refresh_token
-      },
-      uploadSettings: {
-        isAutomated: true,
-        jobName: job.name  // Use job name for automated job folders
-      }
-    }
-    
-    console.log('Debug - Raw job video_settings:', JSON.stringify(job.video_settings, null, 2))
-    console.log('Debug - videoBackground check:', job.video_settings.videoBackground)
-    console.log('Debug - backgroundVideo check:', job.video_settings.backgroundVideo)
-    console.log('Generated video data:', JSON.stringify(videoData, null, 2))
-    
-    // Add the data as a blob (matching the expected format)
-    formData.append('data', new Blob([JSON.stringify(videoData)], { type: 'application/json' }))
-    
-    // Add upload settings as separate form fields for Python backend compatibility
-    formData.append('isAutomated', 'true')
-    formData.append('jobName', job.name)
-    
-    // For automated jobs, generate a title card image using Puppeteer
-    const tempDir = os.tmpdir()
-    const outputPath = path.join(tempDir, `title-card-${Date.now()}.png`)
-
-    // Generate the title card image
-    await captureTitleCard({
-      username: story.author,
-      postTitle: story.title,
-      upvotes: story.score.toString(),
-      comments: story.num_comments.toString(),
-      cardWidth: 800,
-      showProfilePic: true,
-      profileColor: '#FF4500',
-      showTrophies: true,
-      outputPath
-    })
-
-    // Read the generated image
-    const imageBuffer = await readFile(outputPath)
-
-    // Clean up the temporary file
-    await unlink(outputPath)
-
-    // Upload to Google Drive
-    const imageBlob = new Blob([imageBuffer], { type: 'image/png' })
-    const driveFormData = new FormData()
-    driveFormData.append('file', imageBlob, 'title-card.png')
-    driveFormData.append('userId', job.user_id)
-
-    const uploadResponse = await fetch(`${getBaseUrl()}/api/drive/upload`, {
-      method: 'POST',
-      body: driveFormData
-    })
-
-    if (!uploadResponse.ok) {
-      throw new Error('Failed to upload title card to Google Drive')
-    }
-
-    const { fileId } = await uploadResponse.json()
-
-    // Call the existing video generation API
-    const response = await fetch(`${getBaseUrl()}/api/video/generate`, {
-      method: 'POST',
-      body: formData
-    })
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      throw new Error(`Video generation failed: ${response.status} - ${errorText}`)
-    }
-
-    const result = await response.json()
-    return {
-      success: true,
-      videoId: result.jobId
-    }
-
-  } catch (error) {
-    console.error('Error generating video:', error)
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Video generation failed'
-    }
-  }
-}
+// REMOVED: Duplicate generateVideoForStory function
+// This function was creating duplicate video jobs because it also calls /api/video/generate
+// The active version is in /api/automated-jobs/execute/route.ts
 
 async function generateTitleCardImage(titleCardSettings: any, story: any) {
   try {

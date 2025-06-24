@@ -192,6 +192,15 @@ export default function VideosPage() {
                       )}
                       <p className="text-sm text-gray-500">Started: {new Date(job.createdAt).toLocaleString()}</p>
                     </div>
+                    <div className="flex items-center">
+                      <button
+                        onClick={() => handleDeleteVideo(job.jobId)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Delete Video"
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}

@@ -208,6 +208,71 @@ export function generateFileName(isAutomated: boolean, jobId: string, jobName?: 
   }
 }
 
+// Generic file upload function
+export async function uploadFileToGoogleDrive(
+  tokens: GoogleDriveAuth,
+  fileBuffer: Buffer,
+  fileName: string,
+  mimeType: string,
+  folderName: string,
+): Promise<{ fileId: string; webViewLink: string }> {
+  const auth = setupGoogleAuth(tokens);
+  const drive = google.drive({ version: 'v3', auth });
+
+  // 1. Find or create the target folder
+  let folderId: string;
+  const folderSearch = await drive.files.list({
+    q: `name='${folderName}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+    fields: 'files(id)',
+    spaces: 'drive',
+  });
+
+  if (folderSearch.data.files && folderSearch.data.files.length > 0) {
+    folderId = folderSearch.data.files[0].id!;
+  } else {
+    const folder = await drive.files.create({
+      requestBody: {
+        name: folderName,
+        mimeType: 'application/vnd.google-apps.folder',
+      },
+      fields: 'id',
+    });
+    folderId = folder.data.id!;
+  }
+
+  // 2. Upload the file
+  const { Readable } = require('stream');
+  const response = await drive.files.create({
+    requestBody: {
+      name: fileName,
+      parents: [folderId],
+    },
+    media: {
+      mimeType: mimeType,
+      body: Readable.from(fileBuffer),
+    },
+    fields: 'id, webViewLink',
+  });
+
+  if (!response.data.id) {
+    throw new Error('Failed to upload file to Google Drive');
+  }
+
+  // 3. Make the file public
+  await drive.permissions.create({
+    fileId: response.data.id,
+    requestBody: {
+      role: 'reader',
+      type: 'anyone',
+    },
+  });
+
+  return {
+    fileId: response.data.id,
+    webViewLink: response.data.webViewLink!,
+  };
+}
+
 // Upload video file to appropriate Google Drive folder
 export async function uploadVideoToGoogleDrive(
   videoBuffer: Buffer,

@@ -8,75 +8,42 @@ export async function GET(
 ) {
   try {
     const { jobId } = await params
-
-    if (!jobId) {
-      return NextResponse.json(
-        { error: 'Job ID is required' },
-        { status: 400 }
-      )
-    }
-
     const supabase = createServerClient()
-    const { data: video, error } = await videoOperations.getVideoByJobId(supabase, jobId)
+
+    // Simple status check
+    const { data: videos, error } = await supabase
+      .from('videos')
+      .select('*')
+      .eq('job_id', jobId)
+      .limit(1)
 
     if (error) {
-      console.error('Error fetching video:', error)
-      return NextResponse.json(
-        { error: 'Database error', details: error.message },
-        { status: 500 }
-      )
+      console.error(`❌ Error fetching job ${jobId}:`, error.message)
+      return NextResponse.json({ error: 'Database error' }, { status: 500 })
     }
 
-    if (!video) {
-      return NextResponse.json(
-        { error: 'Video not found' },
-        { status: 404 }
-      )
+    if (!videos || videos.length === 0) {
+      return NextResponse.json({ error: 'Job not found' }, { status: 404 })
     }
 
-    // Transform the database record to match the expected API response
-    const response = {
+    const video = videos[0]
+    
+    return NextResponse.json({
       jobId: video.job_id,
       status: video.status,
       progress: video.progress,
-      createdAt: video.created_at,
-      updatedAt: video.updated_at,
-      videoUrl: video.video_url,
-      thumbnailUrl: video.thumbnail_url,
-      error: video.error_message,
-      estimatedCompletionTime: video.estimated_completion_time,
-      metadata: {
-        duration: video.video_duration,
-        format: video.video_format,
-        quality: video.video_quality,
-        fileSize: video.file_size_bytes ? `${(video.file_size_bytes / 1024 / 1024).toFixed(1)} MB` : undefined
-      },
-      story: {
-        id: video.story_id,
-        title: video.story_title,
-        content: video.story_content,
-        author: video.story_author,
-        subreddit: video.story_subreddit
-      },
-      settings: {
-        voice: video.voice_name,
-        audio: video.background_music_name,
-        background: video.video_background,
-        format: video.video_format,
-        quality: video.video_quality
-      }
-    }
-
-    return NextResponse.json(response)
+      current_stage: video.current_stage || video.status,
+      error_message: video.error_message,
+      video_url: video.video_url,
+      thumbnail_url: video.thumbnail_url,
+      created_at: video.created_at,
+      updated_at: video.updated_at
+    })
 
   } catch (error) {
-    console.error('Error in video status API:', error)
+    console.error('❌ Video status API error:', error)
     return NextResponse.json(
-      {
-        error: 'Internal server error',
-        message: 'Failed to fetch video status',
-        details: error instanceof Error ? error.message : 'Unknown error'
-      },
+      { error: 'Internal server error' },
       { status: 500 }
     )
   }
@@ -113,7 +80,16 @@ export async function PUT(
     const updateData: any = {
       status: body.status,
       progress: body.progress || (body.status === 'completed' ? 100 : undefined),
-      updated_at: new Date().toISOString()
+      updated_at: new Date().toISOString(),
+      last_progress_update: new Date().toISOString()
+    }
+
+    // Add progress tracking fields
+    if (body.current_stage) {
+      updateData.current_stage = body.current_stage
+    }
+    if (body.progress_details) {
+      updateData.progress_details = body.progress_details
     }
 
     // Add completion-specific fields
@@ -121,7 +97,13 @@ export async function PUT(
       updateData.completed_at = new Date().toISOString()
       updateData.progress = 100
       
-      if (body.videoUrl) updateData.video_url = body.videoUrl
+      // Set video_url to Google Drive link if available, otherwise use provided videoUrl
+      if (body.googleDrive?.webViewLink) {
+        updateData.video_url = body.googleDrive.webViewLink
+      } else if (body.videoUrl) {
+        updateData.video_url = body.videoUrl
+      }
+      
       if (body.thumbnailUrl) updateData.thumbnail_url = body.thumbnailUrl
       if (body.fileSize) updateData.file_size_bytes = body.fileSize
       

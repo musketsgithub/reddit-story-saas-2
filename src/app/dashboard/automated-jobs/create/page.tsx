@@ -4,10 +4,12 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/components/auth/AuthProvider'
 import { VoiceSelector } from '@/components/voice/VoiceSelector'
-import { ArrowLeft, ArrowRight, Save, Search, CheckCircle, Music, Video, Mic, Play, Pause } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Save, Search, CheckCircle, Music, Video, Mic, Play, Pause, AlertCircle } from 'lucide-react'
 import { SubredditCard } from '@/components/reddit/SubredditCard'
 import RedditTitleCardCustomizer from '@/components/reddit/RedditTitleCard'
 import { AVAILABLE_AUDIO_OPTIONS, AVAILABLE_VIDEO_OPTIONS, AudioOption, VideoOption } from '@/constants/videoOptions'
+import CreditBalance from '@/components/credits/CreditBalance'
+import InsufficientCreditsModal from '@/components/credits/InsufficientCreditsModal'
 
 interface Voice {
   voice_id: string
@@ -103,6 +105,14 @@ export default function CreateAutomatedJobPage() {
   const [googleDriveConnected, setGoogleDriveConnected] = useState(false)
   const [googleDriveConnecting, setGoogleDriveConnecting] = useState(false)
 
+  // Credit system state
+  const [showInsufficientCreditsModal, setShowInsufficientCreditsModal] = useState(false)
+  const [creditError, setCreditError] = useState<{
+    required: number
+    current: number
+    shortfall: number
+  } | null>(null)
+
   // Load currentStep from localStorage on mount
   useEffect(() => {
     const savedStep = localStorage.getItem('createJobCurrentStep')
@@ -174,6 +184,12 @@ export default function CreateAutomatedJobPage() {
             setTimeout(() => {
               checkGoogleDriveStatus()
             }, 1000)
+            window.removeEventListener('message', handleMessage)
+          } else if (event.data?.type === 'GOOGLE_OAUTH_ERROR') {
+            console.log('OAuth error message received:', event.data.error)
+            popup?.close()
+            setGoogleDriveConnecting(false)
+            alert(`Failed to connect Google Drive: ${event.data.error}`)
             window.removeEventListener('message', handleMessage)
           }
         }
@@ -395,7 +411,19 @@ export default function CreateAutomatedJobPage() {
         router.push('/dashboard/automated-jobs')
       } else {
         const error = await response.json()
-        alert(`Error creating job: ${error.error}`)
+        
+        if (response.status === 402 && error.error?.includes('Insufficient credits')) {
+          // Handle insufficient credits error
+          const details = error.details || {}
+          setCreditError({
+            required: details.required || 100,
+            current: details.current || 0,
+            shortfall: details.shortfall || 100
+          })
+          setShowInsufficientCreditsModal(true)
+        } else {
+          alert(`Error creating job: ${error.error}`)
+        }
       }
     } catch (error) {
       console.error('Error creating job:', error)
@@ -471,12 +499,20 @@ export default function CreateAutomatedJobPage() {
             <ArrowLeft className="w-5 h-5" />
             Back
           </button>
-          <h1 className="text-3xl font-bold text-gray-900">
-            Create Automated Job
-          </h1>
-          <p className="text-gray-600 mt-2">
-            Set up automatic video generation from Reddit stories
-          </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-3xl font-bold text-gray-900">
+                Create Automated Job
+              </h1>
+              <p className="text-gray-600 mt-2">
+                Set up automatic video generation from Reddit stories
+              </p>
+            </div>
+            <CreditBalance 
+              onBuyCredits={() => router.push('/credits')}
+              showDetails={true}
+            />
+          </div>
         </div>
 
         {/* Progress Steps */}
@@ -1222,7 +1258,35 @@ export default function CreateAutomatedJobPage() {
             )}
           </div>
         </div>
+
+        {/* Credit Requirements Info */}
+        <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-blue-600 mt-0.5" />
+            <div className="text-sm">
+              <h3 className="font-medium text-blue-900 mb-1">Credit Requirements</h3>
+              <p className="text-blue-800">
+                Automated jobs require a minimum of <strong>100 credits</strong> to start. 
+                Each video costs approximately <strong>20-30 credits</strong> depending on story length.
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
+
+      {/* Insufficient Credits Modal */}
+      {creditError && (
+        <InsufficientCreditsModal
+          isOpen={showInsufficientCreditsModal}
+          onClose={() => {
+            setShowInsufficientCreditsModal(false);
+            setCreditError(null);
+          }}
+          required={creditError.required}
+          current={creditError.current}
+          shortfall={creditError.shortfall}
+        />
+      )}
     </div>
   )
 } 

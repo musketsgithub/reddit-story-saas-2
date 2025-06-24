@@ -65,10 +65,13 @@ export function StorySelector({ defaultSubreddit, onStorySelect }: any) {
         limit: filters.limit.toString()
       });
 
+      console.log('Making request to:', `${API_BASE_URL}/api/stories?${params}`);
       const response = await fetch(`${API_BASE_URL}/api/stories?${params}`);
+      console.log('Response status:', response.status);
       if (!response.ok) throw new Error('Failed to fetch stories');
 
       const data = await response.json();
+      console.log('Response data:', data);
       
       // Convert stories to RedditPostInfo format for filtering
       const formattedStories: RedditPostInfo[] = data.map((story: RedditPost) => ({
@@ -322,7 +325,24 @@ export function StorySelector({ defaultSubreddit, onStorySelect }: any) {
               </span>
             </div>
             <button
-              onClick={() => onStorySelect(selectedStory)}
+              onClick={async () => {
+                // Additional check before proceeding
+                if (user?.id && selectedStory) {
+                  try {
+                    const response = await fetch(`/api/videos/check-existing?storyId=${selectedStory.id}&userId=${user.id}`);
+                    if (response.ok) {
+                      const result = await response.json();
+                      if (result.hasExistingJob) {
+                        alert('A video has already been created for this story. Please select a different story.');
+                        return;
+                      }
+                    }
+                  } catch (error) {
+                    console.log('Error checking existing job:', error);
+                  }
+                }
+                onStorySelect(selectedStory);
+              }}
               className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-3 px-8 rounded-lg transition-colors flex items-center"
             >
               Continue to Customize

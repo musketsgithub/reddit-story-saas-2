@@ -1,36 +1,108 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Reddit Video SaaS
+
+A SaaS platform for automatically generating videos from Reddit stories with AI-powered voiceover and title cards.
+
+## Features
+
+- 🎬 **Video Generation**: Convert Reddit stories into engaging videos
+- 🗣️ **AI Voiceover**: Multiple voice options via OpenAI and ElevenLabs
+- 🎨 **Custom Title Cards**: Beautiful, customizable title cards
+- 🤖 **Automated Jobs**: Schedule automatic video generation
+- 💳 **Credit System**: Pay-per-use pricing with Stripe integration
+- 📊 **Dashboard**: Manage videos, jobs, and account settings
+- 📁 **Google Drive**: Automatic video uploads to Google Drive
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+
+- Node.js 18+
+- Supabase account
+- Stripe account (for payments)
+- OpenAI API key
+- Google Drive API credentials
+
+### Installation
+
+1. Clone the repository
+2. Install dependencies:
+
+```bash
+npm install
+```
+
+3. Set up environment variables (see `.env.example`)
+4. Run database migrations in Supabase
+5. Configure Stripe (see `STRIPE_SETUP.md`)
+6. Start the development server:
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) with your browser.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Configuration
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Database Setup
 
-## Learn More
+1. Create a Supabase project
+2. Run the migration files in this order:
+   - `credits-payment-migration.sql`
+   - `automated-jobs-credit-integration.sql`
+   - Other migration files as needed
 
-To learn more about Next.js, take a look at the following resources:
+### Stripe Payment Setup
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+See `STRIPE_SETUP.md` for detailed Stripe configuration instructions.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Environment Variables
+
+Required environment variables:
+
+```bash
+# Database
+SUPABASE_URL=your_supabase_url
+SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+
+# Stripe
+STRIPE_SECRET_KEY=sk_test_your_secret_key
+STRIPE_WEBHOOK_SECRET=whsec_your_webhook_secret
+
+# OpenAI
+OPENAI_API_KEY=your_openai_api_key
+
+# And more...
+```
+
+## Usage
+
+1. **Sign up/Login** with Google OAuth
+2. **Purchase credits** via Stripe checkout
+3. **Select a subreddit** and story
+4. **Customize** video settings and voiceover
+5. **Generate video** (costs credits)
+6. **Download** or access via Google Drive
+
+## API Endpoints
+
+- `/api/credits/*` - Credit management and Stripe integration
+- `/api/video/*` - Video generation and status
+- `/api/reddit/*` - Reddit API integration
+- `/api/automated-jobs/*` - Scheduled video generation
+
+## Credit System
+
+- **Pricing**: $0.25 per 1,000 characters (≈$0.20 per minute)
+- **Credit Packages**: Bulk discounts available
+- **Usage**: 20-30 credits per typical video
+- **Real-time**: Cost preview before generation
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. Connect your GitHub repository to Vercel
+2. Add environment variables in Vercel dashboard
+3. Deploy
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+For detailed deployment setup, see Vercel's [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying).

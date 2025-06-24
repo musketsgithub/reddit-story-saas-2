@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useAuth } from '@/components/auth/AuthProvider'
 import RouteGuard from '@/components/auth/RouteGuard'
 import { Clock, CheckCircle, AlertCircle, Trash2 } from 'lucide-react'
+import CreditBalance from '@/components/credits/CreditBalance'
 
 interface VideoJob {
   jobId: string;
@@ -164,6 +165,9 @@ export default function DashboardPage() {
               </h1>
 
               <div className="flex items-center space-x-4">
+                <CreditBalance 
+                  onBuyCredits={() => router.push('/credits')}
+                />
                 <img
                   className="h-8 w-8 rounded-full"
                   src={user.user_metadata?.avatar_url || '/default-avatar.png'}
