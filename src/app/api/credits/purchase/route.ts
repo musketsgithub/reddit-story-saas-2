@@ -34,15 +34,16 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Get user info for the checkout session
+    // Get user info for the checkout session (only fetch email since full_name may not exist)
     const { data: profile, error: profileError } = await supabase
       .from('user_profiles')
-      .select('email, full_name')
+      .select('email')
       .eq('user_id', userId)
       .single()
 
     if (profileError) {
       console.error('Error fetching user profile:', profileError)
+      // Don't fail the checkout if we can't get profile info
     }
 
     // Create Stripe checkout session
