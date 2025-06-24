@@ -3,14 +3,19 @@
  * Works in both development and production (Vercel)
  */
 export function getBaseUrl(): string {
-  // In production on Vercel
-  if (process.env.VERCEL_URL) {
-    return `https://${process.env.VERCEL_URL}`;
+  // In production on Vercel, use the production domain
+  if (process.env.VERCEL_ENV === 'production') {
+    return 'https://reddit-story-saas-2.vercel.app';
   }
 
   // Custom NEXTAUTH_URL (for production or custom domains)
   if (process.env.NEXTAUTH_URL) {
     return process.env.NEXTAUTH_URL;
+  }
+
+  // For preview deployments, use VERCEL_URL
+  if (process.env.VERCEL_URL) {
+    return `https://${process.env.VERCEL_URL}`;
   }
 
   // Development fallback
