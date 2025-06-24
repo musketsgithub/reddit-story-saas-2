@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth } from '@/components/auth/AuthProvider'
 import { CheckCircle, ArrowRight, Coins } from 'lucide-react'
@@ -12,7 +12,7 @@ interface PurchaseDetails {
   packageName: string
 }
 
-export default function CreditsSuccessPage() {
+function CreditsSuccessContent() {
   const { user, loading } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -159,5 +159,21 @@ export default function CreditsSuccessPage() {
         )}
       </div>
     </div>
+  )
+}
+
+function LoadingFallback() {
+  return (
+    <div className="min-h-screen flex items-center justify-center">
+      <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-500"></div>
+    </div>
+  )
+}
+
+export default function CreditsSuccessPage() {
+  return (
+    <Suspense fallback={<LoadingFallback />}>
+      <CreditsSuccessContent />
+    </Suspense>
   )
 } 
