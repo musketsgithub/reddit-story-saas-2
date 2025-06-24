@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Create Stripe checkout session
-    const session = await stripe.checkout.sessions.create({
+    const sessionConfig: any = {
       payment_method_types: ['card'],
       line_items: [
         {
@@ -70,7 +70,6 @@ export async function POST(request: NextRequest) {
       mode: 'payment',
       success_url: `${getBaseUrl()}/credits/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${getBaseUrl()}/credits?canceled=true`,
-      customer_email: profile?.email,
       metadata: {
         userId,
         packageId: packages.id,
@@ -78,7 +77,14 @@ export async function POST(request: NextRequest) {
         bonusCredits: (packages.bonus_credits || 0).toString(),
         packageName: packages.name,
       },
-    })
+    }
+
+    // Only add customer_email if we have a valid email
+    if (profile?.email && profile.email.trim() && profile.email.includes('@')) {
+      sessionConfig.customer_email = profile.email
+    }
+
+    const session = await stripe.checkout.sessions.create(sessionConfig)
 
     return NextResponse.json({ 
       sessionId: session.id,
